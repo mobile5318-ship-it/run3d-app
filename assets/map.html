@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Run3D Map</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b0f14;
+      font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Noto Sans KR", sans-serif;
+    }
+    #map {
+      position: absolute;
+      inset: 0;
+      background: #0b0f14;
+    }
+
+    /* 로딩 오버레이 */
+    #loading {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: #0b0f14;
+      color: #8c96a5;
+      font-size: 12px;
+      transition: opacity 0.35s ease;
+    }
+    #loading.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 2.5px solid rgba(46, 230, 197, 0.25);
+      border-top-color: #2ee6c5;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* 오프라인/오류 토스트 */
+    #toast {
+      position: absolute;
+      left: 50%;
+      bottom: 44px;
+      z-index: 20;
+      transform: translateX(-50%) translateY(6px);
+      max-width: 88%;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(127, 29, 29, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font-size: 11.5px;
+      line-height: 1.4;
+      text-align: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    #toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* km 원형 마커 */
+    .km-marker {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(6, 20, 28, 0.88);
+      border: 1.6px solid #2ee6c5;
+      color: #ffffff;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+      box-shadow: 0 0 8px rgba(46, 230, 197, 0.55);
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    .km-marker.passed {
+      background: #2ee6c5;
+      color: #04141a;
+      box-shadow: 0 0 10px rgba(46, 230, 197, 0.9);
+    }
+
+    /* 현재 위치 삼각형 화살표 */
+    .runner {
+      width: 30px;
+      height: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      filter: drop-shadow(0 0 6px rgba(0, 255, 240, 0.95));
+      will-change: transform;
+    }
+
+    /* 출처 표기 (Esri World Imagery) */
+    #attribution {
+      position: absolute;
+      right: 6px;
+      bottom: 5px;
+      z-index: 3;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.38);
+      color: rgba(255, 255, 255, 0.72);
+      font-size: 8.5px;
+      letter-spacing: 0.1px;
+      pointer-events: none;
+    }
+
+    /* MapLibre 기본 컨트롤 색상 맞춤 */
+    .maplibregl-ctrl-group {
+      background: rgba(13, 18, 25, 0.85) !important;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .maplibregl-ctrl-group button span {
+      filter: invert(1) brightness(0.9);
+    }
+    .maplibregl-ctrl-scale {
+      background: rgba(0, 0, 0, 0.35) !important;
+      border-color: rgba(255, 255, 255, 0.65) !important;
+      color: rgba(255, 255, 255, 0.85) !important;
+      font-size: 9px !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="loading">
+    <div class="spinner"></div>
+    <span>위성 지도 불러오는 중...</span>
+  </div>
+
+  <div id="toast"></div>
+  <div id="attribution">Esri World Imagery</div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      // Flutter JavaScriptChannel('Run3DBridge')로 상태(ready / ok / error)를 보낸다.
+      var bridge = window.Run3DBridge || null;
+
+      function post(payload) {
+        try {
+          if (bridge && typeof bridge.postMessage === 'function') {
+            bridge.postMessage(JSON.stringify(payload));
+          }
+        } catch (e) {
+          // 브리지가 없으면 무시
+        }
+      }
+
+      var CAMERA_PITCH = 55;
+      var CAMERA_ZOOM = 14.9;
+      var FOLLOW_LERP = 0.14;
+
+      var state = {
+        route: null,
+        points: [],
+        index: 0,
+        kmElements: [],
+        kmMarkers: [],
+        arrowMarker: null,
+        mapLoaded: false,
+        cameraInitialized: false,
+        userPauseUntil: 0
+      };
+
+      var map = null;
+      var tileErrors = 0;
+      var tilesLoaded = false;
+
+      var toastEl = document.getElementById('toast');
+      var toastTimer = null;
+
+      function showToast(message, sticky) {
+        if (!toastEl) return;
+        toastEl.textContent = message;
+        toastEl.classList.add('visible');
+        if (toastTimer) clearTimeout(toastTimer);
+        if (!sticky) {
+          toastTimer = setTimeout(function () {
+            toastEl.classList.remove('visible');
+          }, 4000);
+        }
+      }
+
+      function hideToast() {
+        if (!toastEl) return;
+        toastEl.classList.remove('visible');
+        if (toastTimer) {
+          clearTimeout(toastTimer);
+          toastTimer = null;
+        }
+      }
+
+      function hideLoading() {
+        var el = document.getElementById('loading');
+        if (el) el.classList.add('hidden');
+      }
+
+      // ------- Flutter에서 호출하는 공개 API -------
+
+      window.setRoute = setRoute;
+      window.updateProgress = updateProgress;
+
+      function setRoute(route) {
+        if (!route || !route.points || route.points.length < 2) return;
+        state.route = route;
+        state.points = route.points;
+        state.index = 0;
+        state.cameraInitialized = false;
+        if (map && state.mapLoaded) {
+          buildRouteLayers();
+        }
+      }
+
+      function updateProgress(index) {
+        state.index = Math.max(0, index | 0);
+        if (map && state.mapLoaded && state.route) {
+          renderProgress();
+        }
+      }
+
+      // ------- 지도 초기화 -------
+
+      if (!window.maplibregl) {
+        hideLoading();
+        showToast('지도 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 앱을 다시 열어 주세요.', true);
+        post({
+          type: 'error',
+          message: '지도 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'
+        });
+        return;
+      }
+
+      try {
+        map = new maplibregl.Map({
+          container: 'map',
+          style: {
+            version: 8,
+            sources: {
+              'esri-imagery': {
+                type: 'raster',
+                tiles: [
+                  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+                ],
+                tileSize: 256,
+                maxzoom: 19,
+                attribution: 'Esri, Maxar, Earthstar Geographics'
+              }
+            },
+            layers: [
+              {
+                id: 'esri-imagery',
+                type: 'raster',
+                source: 'esri-imagery',
+                paint: { 'raster-fade-duration': 250 }
+              }
+            ]
+          },
+          center: [129.366, 36.056],
+          zoom: 15.5,
+          pitch: CAMERA_PITCH,
+          bearing: 0,
+          minZoom: 10,
+          maxZoom: 19,
+          maxPitch: 70,
+          antialias: true,
+          attributionControl: false
+        });
+      } catch (err) {
+        hideLoading();
+        showToast('3D 지도를 초기화하지 못했습니다. 기기의 WebView/WebGL을 확인해 주세요.', true);
+        post({ type: 'error', message: '3D 지도를 초기화하지 못했습니다.' });
+        return;
+      }
+
+      map.addControl(
+        new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }),
+        'bottom-left'
+      );
+      map.addControl(
+        new maplibregl.NavigationControl({
+          showZoom: false,
+          showCompass: true,
+          visualizePitch: true
+        }),
+        'top-right'
+      );
+
+      // 사용자가 지도를 직접 만지면 잠시 자동 추적을 멈춘다.
+      function pauseFollow() {
+        state.userPauseUntil = Date.now() + 4000;
+      }
+      map.on('touchstart', pauseFollow);
+      map.on('mousedown', pauseFollow);
+      map.on('wheel', pauseFollow);
+
+      map.on('error', function () {
+        tileErrors += 1;
+        if (!tilesLoaded && tileErrors >= 2) {
+          var offline = navigator.onLine === false;
+          var msg = offline
+            ? '오프라인 상태입니다. 위성 지도는 인터넷 연결이 필요합니다.'
+            : '위성 지도 타일을 불러오지 못했습니다. 네트워크를 확인해 주세요.';
+          showToast(msg, offline);
+          post({ type: 'error', message: msg });
+        }
+      });
+
+      map.on('idle', function () {
+        if (!tilesLoaded) {
+          tilesLoaded = true;
+          hideToast();
+          post({ type: 'ok' });
+        }
+      });
+
+      window.addEventListener('offline', function () {
+        showToast('오프라인 상태입니다. 위성 지도는 인터넷 연결이 필요합니다.', true);
+      });
+
+      window.addEventListener('online', function () {
+        hideToast();
+        map.triggerRepaint();
+      });
+
+      setTimeout(function () {
+        if (!tilesLoaded) {
+          var offline = navigator.onLine === false;
+          showToast(
+            offline
+              ? '오프라인 상태입니다. 위성 지도는 인터넷 연결이 필요합니다.'
+              : '위성 지도 연결이 느립니다. 인터넷 연결을 확인해 주세요.',
+            offline
+          );
+        }
+      }, 12000);
+
+      // style.load: 타일 로딩 성공 여부와 무관하게 스타일 준비가 끝나면 발생한다.
+      map.on('style.load', function () {
+        state.mapLoaded = true;
+        hideLoading();
+
+        var empty = { type: 'FeatureCollection', features: [] };
+        map.addSource('route-full', { type: 'geojson', data: empty });
+        map.addSource('route-progress', { type: 'geojson', data: empty });
+
+        // 전체 경로 (은은한 청록)
+        map.addLayer({
+          id: 'route-full-line',
+          type: 'line',
+          source: 'route-full',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#19D9C4',
+            'line-width': 2.2,
+            'line-opacity': 0.42
+          }
+        });
+
+        // 지금까지 달린 경로: 네온 글로우
+        map.addLayer({
+          id: 'route-glow',
+          type: 'line',
+          source: 'route-progress',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#00FFF0',
+            'line-width': 12,
+            'line-blur': 9,
+            'line-opacity': 0.72
+          }
+        });
+
+        // 지금까지 달린 경로: 밝은 중심선
+        map.addLayer({
+          id: 'route-line',
+          type: 'line',
+          source: 'route-progress',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#B8FFFF',
+            'line-width': 4.2,
+            'line-opacity': 1.0
+          }
+        });
+
+        post({ type: 'ready' });
+
+        if (state.route) {
+          buildRouteLayers();
+        }
+        requestAnimationFrame(followLoop);
+      });
+
+      // ------- 경로·마커 그리기 -------
+
+      function clearMarkers() {
+        state.kmMarkers.forEach(function (marker) {
+          marker.remove();
+        });
+        state.kmMarkers = [];
+        state.kmElements = [];
+        if (state.arrowMarker) {
+          state.arrowMarker.remove();
+          state.arrowMarker = null;
+        }
+      }
+
+      function buildRouteLayers() {
+        var route = state.route;
+        if (!map || !state.mapLoaded || !route) return;
+
+        clearMarkers();
+        var pts = state.points;
+        if (!pts || pts.length < 2) return;
+
+        var coords = pts.map(function (p) {
+          return [p[1], p[0]];
+        });
+
+        map.getSource('route-full').setData({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: coords }
+        });
+
+        // 1km, 2km, 3km... 원형 마커
+        (route.km || []).forEach(function (k) {
+          var el = document.createElement('div');
+          el.className = 'km-marker';
+          el.textContent = String(k[0]);
+          var marker = new maplibregl.Marker({
+            element: el,
+            anchor: 'center'
+          })
+            .setLngLat([k[2], k[1]])
+            .addTo(map);
+          state.kmMarkers.push(marker);
+          state.kmElements.push({ km: k[0], el: el });
+        });
+
+        // 현재 위치 삼각형 화살표
+        var arrowEl = document.createElement('div');
+        arrowEl.className = 'runner';
+        arrowEl.innerHTML =
+          '<svg width="30" height="30" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg">' +
+          '<polygon points="15,2 27,27 15,21 3,27" fill="#38F5E2" stroke="#FFFFFF" ' +
+          'stroke-width="2" stroke-linejoin="round"/>' +
+          '</svg>';
+        state.arrowMarker = new maplibregl.Marker({
+          element: arrowEl,
+          anchor: 'center',
+          rotationAlignment: 'viewport'
+        })
+          .setLngLat(coords[0])
+          .addTo(map);
+
+        renderProgress();
+      }
+
+      function renderProgress() {
+        var pts = state.points;
+        if (!map || !state.mapLoaded || !pts || pts.length < 2) return;
+
+        var i = Math.max(0, Math.min(state.index | 0, pts.length - 1));
+        var coords = [];
+        for (var j = 0; j <= i; j++) {
+          coords.push([pts[j][1], pts[j][0]]);
+        }
+        if (coords.length === 1) coords.push(coords[0]);
+
+        map.getSource('route-progress').setData({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: coords }
+        });
+
+        var dist = pts[i][3] || 0;
+        for (var m = 0; m < state.kmElements.length; m++) {
+          var item = state.kmElements[m];
+          if (dist >= item.km * 1000) {
+            item.el.classList.add('passed');
+          } else {
+            item.el.classList.remove('passed');
+          }
+        }
+
+        if (state.arrowMarker) {
+          state.arrowMarker.setLngLat([pts[i][1], pts[i][0]]);
+        }
+      }
+
+      // ------- 카메라 추적 (부드러운 이동·회전) -------
+
+      function currentPoint() {
+        var pts = state.points;
+        if (!pts || !pts.length) return null;
+        var i = Math.max(0, Math.min(state.index | 0, pts.length - 1));
+        return pts[i];
+      }
+
+      function shortestDelta(from, to) {
+        var d = (to - from) % 360;
+        if (d > 180) d -= 360;
+        if (d < -180) d += 360;
+        return d;
+      }
+
+      function followLoop() {
+        if (map && state.mapLoaded && Date.now() >= state.userPauseUntil) {
+          var p = currentPoint();
+          if (p) {
+            var lat = p[0];
+            var lng = p[1];
+            var brg = typeof p[2] === 'number' ? p[2] : 0;
+
+            if (!state.cameraInitialized) {
+              state.cameraInitialized = true;
+              map.jumpTo({
+                center: [lng, lat],
+                zoom: CAMERA_ZOOM,
+                pitch: CAMERA_PITCH,
+                bearing: brg
+              });
+            } else {
+              var center = map.getCenter();
+              map.jumpTo({
+                center: [
+                  center.lng + (lng - center.lng) * FOLLOW_LERP,
+                  center.lat + (lat - center.lat) * FOLLOW_LERP
+                ],
+                bearing:
+                  map.getBearing() +
+                  shortestDelta(map.getBearing(), brg) * 0.1,
+                pitch: map.getPitch() + (CAMERA_PITCH - map.getPitch()) * 0.1,
+                zoom: map.getZoom() + (CAMERA_ZOOM - map.getZoom()) * 0.08
+              });
+            }
+
+            if (state.arrowMarker) {
+              state.arrowMarker.setRotation(brg - map.getBearing());
+            }
+          }
+        }
+        requestAnimationFrame(followLoop);
+      }
+    })();
+  </script>
+</body>
+</html>
