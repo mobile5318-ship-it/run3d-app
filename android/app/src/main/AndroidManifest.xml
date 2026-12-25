@@ -3,7 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- 실시간 GPS 러닝 추적: 위치 권한 + 화면이 꺼져도 측정을 유지하는 포그라운드 위치 서비스(Android 14+) -->
+    <!-- 실시간 GPS 러닝 추적: 위치 권한 + 화면이 꺼져도 측정을 유지하는 포그라운드 위치 서비스(Android 14+)
+         WAKE_LOCK: geolocator 포그라운드 서비스가 enableWakeLock=true 로 PARTIAL_WAKE_LOCK 을 잡아
+         화면이 꺼져도 GPS 이벤트 루프 · 1km 음성 안내가 끊기지 않게 한다. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -74,10 +76,13 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
-        <!-- Android 11+ 텍스트 음성 변환(TTS) 엔진 서비스 검색: 실시간 러닝 음성 안내 -->
+        <!-- Android 11+ 텍스트 음성 변환(TTS) 엔진 서비스 검색: 실시간 러닝 음성 안내
+             TtsSpeaker 가 초기화 실패 시 설치된 엔진(Google TTS · 삼성 TTS)을 조회해 폴백한다. -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <package android:name="com.google.android.tts" />
+        <package android:name="com.samsung.SMT" />
         <!-- 헬스 커넥트 앱 설치 여부 확인 -->
         <package android:name="com.google.android.apps.healthdata" />
         <!-- 운동 기록을 남기는 자주 쓰는 앱들의 이름 표시용 -->

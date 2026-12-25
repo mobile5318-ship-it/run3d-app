@@ -80,6 +80,11 @@ class LiveLocationService {
   ///
   /// `bestForNavigation` 정확도, 4m 이동마다 갱신, 포그라운드 알림을 켜서
   /// 화면이 꺼져도 측정이 유지되도록 한다.
+  ///
+  /// `foregroundNotificationConfig` 를 넘기면 geolocator 플러그인이
+  /// 포그라운드 위치 서비스(`FOREGROUND_SERVICE_LOCATION`)를 시작하고
+  /// `enableWakeLock: true` 로 PARTIAL_WAKE_LOCK 을 잡아 화면이 꺼져도
+  /// CPU 가 잠들지 않고 Dart 위치 이벤트 루프가 계속 돌게 한다.
   Stream<Position> positionStream() {
     return Geolocator.getPositionStream(
       locationSettings: AndroidSettings(
@@ -90,6 +95,25 @@ class LiveLocationService {
       ),
     );
   }
+
+  /// 시작 화면에서 GPS 수신 상태(정확도)만 확인하는 가벼운 스트림.
+  ///
+  /// 아직 달리기를 시작하지 않았으므로 포그라운드 서비스/알림은 띄우지 않는다.
+  Stream<Position> probeStream() {
+    return Geolocator.getPositionStream(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 1,
+        intervalDuration: const Duration(seconds: 1),
+      ),
+    );
+  }
+
+  /// 현재 위치 권한 상태를 요청 없이 확인한다.
+  Future<LocationPermission> checkPermission() => Geolocator.checkPermission();
+
+  /// 기기의 위치 서비스가 켜져 있는지 확인한다.
+  Future<bool> isServiceEnabled() => Geolocator.isLocationServiceEnabled();
 
   Future<bool> openAppSettings() => ph.openAppSettings();
 

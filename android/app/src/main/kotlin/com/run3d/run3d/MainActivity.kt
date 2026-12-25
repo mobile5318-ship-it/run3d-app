@@ -139,6 +139,8 @@ class MainActivity : FlutterFragmentActivity() {
         }
 
         // 실시간 러닝 음성 안내(TTS): 화면이 꺼져도 발화하는 네이티브 TtsSpeaker 와 연결한다.
+        // v1.4.0: speak 가 실제 발화 결과(ok · error · cancelled)를 비동기로 돌려주고,
+        //         status 가 연결된 엔진 이름 · 초기화 성공 여부 · 오류 원인 · 미디어 볼륨을 담는다.
         val voiceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL)
         ttsChannel = voiceChannel
         voiceChannel.setMethodCallHandler { call, result ->
@@ -146,7 +148,9 @@ class MainActivity : FlutterFragmentActivity() {
                 "speak" -> {
                     val text = call.argument<String>("text") ?: ""
                     val flush = call.argument<Boolean>("flush") ?: false
-                    result.success(TtsSpeaker.speak(applicationContext, text, flush))
+                    TtsSpeaker.speak(applicationContext, text, flush) { payload ->
+                        result.success(payload)
+                    }
                 }
 
                 "stop" -> {
@@ -155,10 +159,10 @@ class MainActivity : FlutterFragmentActivity() {
                 }
 
                 "ensureReady" -> TtsSpeaker.ensureReady(applicationContext) {
-                    result.success(TtsSpeaker.status())
+                    result.success(TtsSpeaker.status(applicationContext))
                 }
 
-                "status" -> result.success(TtsSpeaker.status())
+                "status" -> result.success(TtsSpeaker.status(applicationContext))
 
                 else -> result.notImplemented()
             }

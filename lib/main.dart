@@ -12,18 +12,24 @@ import 'package:share_plus/share_plus.dart';
 import 'app_colors.dart';
 import 'models/health_session.dart';
 import 'models/run_data.dart';
+import 'services/gps_status.dart';
 import 'services/gpx_parser.dart';
 import 'services/health_connect_service.dart';
 import 'services/health_run_mapper.dart';
 import 'services/live_location_service.dart';
 import 'services/live_run_tracker.dart';
 import 'services/run_coach.dart';
+import 'services/run_flow.dart';
+import 'services/run_progress.dart';
+import 'services/start_countdown.dart';
 import 'services/tts_service.dart';
 import 'services/weather_service.dart';
+import 'widgets/countdown_overlay.dart';
 import 'widgets/elevation_pace_chart.dart';
-import 'widgets/goal_bar.dart';
+import 'widgets/goal_progress_card.dart';
 import 'widgets/health_session_sheet.dart';
 import 'widgets/hud_card.dart';
+import 'widgets/live_start_screen.dart';
 import 'widgets/map_3d_view.dart';
 
 void main() {
@@ -63,21 +69,6 @@ class Run3DApp extends StatelessWidget {
   }
 }
 
-/// 실시간 러닝 화면 단계.
-enum LivePhase {
-  /// 일반 GPX · 헬스 커넥트 리플레이 모드.
-  inactive,
-
-  /// 실시간 러닝 화면에 들어왔지만 아직 시작하지 않음.
-  ready,
-
-  /// GPS 기록 중.
-  running,
-
-  /// 일시정지됨.
-  paused,
-}
-
 class RunScreen extends StatefulWidget {
   const RunScreen({super.key});
 
@@ -85,12 +76,16 @@ class RunScreen extends StatefulWidget {
   State<RunScreen> createState() => _RunScreenState();
 }
 
-class _RunScreenState extends State<RunScreen> {
+class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
   /// 1x 재생 속도: 실제 1초에 러닝 60초를 재생한다.
   static const double _basePlaybackRate = 60.0;
   static const Duration _tickInterval = Duration(milliseconds: 50);
   static const List<int> _speeds = [1, 2, 4, 8];
 
+  /// 시작 화면 → 카운트다운 → 달리기 → 재생 화면 흐름 상태 머신.
+  final RunFlow _flow = RunFlow();
+
+  // ── GPX · 헬스 커넥트 재생 상태 ──
   RunData? _data;
   int _index = 0;
   double _elapsed = 0; // 재생 위치(러닝 경과 초)
@@ -105,12 +100,19 @@ class _RunScreenState extends State<RunScreen> {
   final GlobalKey<Map3DViewState> _mapKey = GlobalKey<Map3DViewState>();
   final LiveLocationService _liveLocation = LiveLocationService();
   LiveRunTracker? _liveTracker;
-  LivePhase _livePhase = LivePhase.inactive;
   StreamSubscription<Position>? _gpsSubscription;
+  StreamSubscription<Position>? _probeSubscription;
   Timer? _liveTimer;
-  RunData? _dataBeforeLive;
+  Timer? _countdownTimer;
+  StartCountdown? _countdown;
   String? _lastSavedGpxPath;
   bool _finishingLive = false;
+
+  // ── 시작 화면 상태 ──
+  GpsStatus _gpsStatus = const GpsStatus(checking: true);
+  TtsStatus _ttsStatus =
+      const TtsStatus(ready: false, korean: false, state: 'NONE');
+  bool _ttsTestBusy = false;
 
   // ── 목표 코칭 · 음성 안내 상태 ──
   final TtsService _tts = TtsService();
@@ -127,6 +129,7 @@ class _RunScreenState extends State<RunScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _healthConnect.setMethodCallHandler((call) async {
       if (call.method == 'showRationale') {
         unawaited(_handleRationaleIntent());
@@ -134,19 +137,31 @@ class _RunScreenState extends State<RunScreen> {
       return null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _loadSample();
+      if (mounted) unawaited(_enterSetup());
     });
     unawaited(_checkPendingRationale());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _countdownTimer?.cancel();
     _liveTimer?.cancel();
     _gpsSubscription?.cancel();
+    _probeSubscription?.cancel();
     unawaited(_tts.stop());
     _healthConnect.setMethodCallHandler(null);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _flow.isSetup) {
+      // 설정 화면에서 위치 권한 · 서비스를 켜고 돌아온 경우 다시 확인한다.
+      unawaited(_startLocationProbe());
+      unawaited(_refreshTtsStatus());
+    }
   }
 
   void _setData(RunData data) {
@@ -159,6 +174,199 @@ class _RunScreenState extends State<RunScreen> {
     });
   }
 
+  // ───────────────────────── 시작 화면 ─────────────────────────
+
+  /// 앱 첫 화면(시작 화면)으로 들어간다.
+  Future<void> _enterSetup() async {
+    _timer?.cancel();
+    _timer = null;
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _liveTimer?.cancel();
+    _liveTimer = null;
+    await _gpsSubscription?.cancel();
+    _gpsSubscription = null;
+    await _probeSubscription?.cancel();
+    _probeSubscription = null;
+    _liveTracker = null;
+    _countdown = null;
+    _firstFixCompleter = null;
+    _liveSessionId++;
+    _playing = false;
+    _finishingLive = false;
+    if (_flow.isReplay) _flow.closeReplay();
+    _flow.exitLive();
+    if (mounted) {
+      setState(() {
+        _data = null;
+        _index = 0;
+        _elapsed = 0;
+      });
+    }
+    unawaited(_refreshTtsStatus(ensure: true));
+    unawaited(_startLocationProbe());
+  }
+
+  /// 위치 권한 · 위치 서비스 상태를 확인하고, 준비되면 GPS 정확도 표시용 스트림을 연다.
+  Future<void> _startLocationProbe({bool requestPermission = false}) async {
+    await _probeSubscription?.cancel();
+    _probeSubscription = null;
+    if (!mounted || !_flow.isSetup) return;
+    setState(() => _gpsStatus = _gpsStatus.copyWith(checking: true));
+
+    GpsStatus next;
+    try {
+      final serviceEnabled = await _liveLocation.isServiceEnabled();
+      var permission = await _liveLocation.checkPermission();
+      if (requestPermission && permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      final granted = permission == LocationPermission.whileInUse ||
+          permission == LocationPermission.always;
+      final keepFix = granted && serviceEnabled && _gpsStatus.hasFix;
+      next = GpsStatus(
+        serviceEnabled: serviceEnabled,
+        permissionGranted: granted,
+        permissionDeniedForever: permission == LocationPermission.deniedForever,
+        accuracyMeters: keepFix ? _gpsStatus.accuracyMeters : null,
+        checking: false,
+      );
+    } catch (_) {
+      next = const GpsStatus(checking: false);
+    }
+    if (!mounted) return;
+    setState(() => _gpsStatus = next);
+    if (!next.ready || !_flow.isSetup) return;
+
+    _probeSubscription = _liveLocation.probeStream().listen(
+      (position) {
+        if (!mounted || !_flow.isSetup) return;
+        final updated = _gpsStatus.withAccuracy(position.accuracy);
+        if (updated != _gpsStatus) setState(() => _gpsStatus = updated);
+      },
+      onError: (_) {
+        // 일시적인 GPS 오류는 다음 측정값을 기다린다.
+      },
+      cancelOnError: false,
+    );
+  }
+
+  /// GPS 상태 카드를 탭했을 때: 권한 요청 · 위치 설정 · 앱 설정으로 안내한다.
+  Future<void> _onGpsStatusTap() async {
+    if (!_flow.isSetup || _loading) return;
+    if (!_gpsStatus.serviceEnabled) {
+      await _liveLocation.openLocationSettings();
+      return;
+    }
+    if (!_gpsStatus.permissionGranted) {
+      if (_gpsStatus.permissionDeniedForever) {
+        await _liveLocation.openAppSettings();
+      } else {
+        await _startLocationProbe(requestPermission: true);
+      }
+      return;
+    }
+    await _startLocationProbe();
+  }
+
+  Future<void> _refreshTtsStatus({bool ensure = false}) async {
+    final status = ensure ? await _tts.ensureReady() : await _tts.status();
+    if (!mounted) return;
+    setState(() => _ttsStatus = status);
+  }
+
+  /// START 버튼: 위치 권한을 확인한 뒤 카운트다운을 시작한다.
+  Future<void> _onStartPressed() async {
+    if (_flow.isCountdown || _loading || !_flow.isSetup) return;
+    setState(() => _loading = true);
+    final status = await _liveLocation.ensureReady();
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (status != LiveLocationStatus.ready) {
+      await _handleLocationStatus(status);
+      if (mounted) unawaited(_startLocationProbe());
+      return;
+    }
+    await _beginCountdown();
+  }
+
+  Future<void> _beginCountdown() async {
+    if (!_flow.beginCountdown()) return;
+    await _probeSubscription?.cancel();
+    _probeSubscription = null;
+    _timer?.cancel();
+    _liveTracker = LiveRunTracker();
+    _announcedKmCount = 0;
+    _liveSessionId++;
+    _firstFixCompleter = null;
+    _lastAnnouncement = null;
+    _finishingLive = false;
+    unawaited(_tts.stop());
+    _countdown = StartCountdown();
+    setState(() => _data = null);
+
+    // 카운트다운 동안 3D 지도를 라이브 모드로 미리 로딩해 둔다.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _flow.isCountdown) {
+        _mapKey.currentState?.startLiveTrack();
+      }
+    });
+
+    final step = _countdown!.current;
+    if (step != null && _voiceEnabled) {
+      unawaited(_speak(step.speech, flush: true));
+    }
+    _scheduleCountdownStep();
+  }
+
+  void _scheduleCountdownStep() {
+    _countdownTimer?.cancel();
+    final step = _countdown?.current;
+    if (step == null) return;
+    _countdownTimer = Timer(step.duration, _advanceCountdown);
+  }
+
+  void _advanceCountdown() {
+    final countdown = _countdown;
+    if (countdown == null || !_flow.isCountdown) return;
+    final finished = countdown.advance();
+    if (finished) {
+      unawaited(_finishCountdown());
+      return;
+    }
+    final step = countdown.current;
+    if (step != null && _voiceEnabled) {
+      unawaited(_speak(step.speech));
+    }
+    if (mounted) setState(() {});
+    _scheduleCountdownStep();
+  }
+
+  /// 카운트다운 완료: 3D 지도 실시간 러닝 화면으로 전환하고 기록을 시작한다.
+  Future<void> _finishCountdown() async {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    final tracker = _liveTracker;
+    if (tracker == null || !_flow.beginRun()) {
+      _countdown = null;
+      return;
+    }
+    final now = DateTime.now();
+    tracker.start(now);
+    _announcedKmCount = 0;
+    _lastAnnouncement = null;
+    _liveSessionId++;
+    _firstFixCompleter = Completer<Position>();
+    _subscribeGps();
+    _startLiveTicker();
+    if (!mounted) return;
+    setState(() => _countdown = null);
+    final startGoal = (_voiceEnabled && _goalEnabled) ? _goal : null;
+    unawaited(_announceStart(_liveSessionId, startGoal, _voiceEnabled));
+  }
+
+  // ───────────────────────── GPX · 샘플 ─────────────────────────
+
   Future<void> _loadSample() async {
     if (_loading) return;
     setState(() => _loading = true);
@@ -166,7 +374,7 @@ class _RunScreenState extends State<RunScreen> {
       final content = await rootBundle.loadString('assets/sample_run.gpx');
       final data = GpxParser.parse(content, fileName: 'sample_run.gpx');
       if (!mounted) return;
-      _setData(data);
+      _enterReplayWith(data);
     } on GpxParseException catch (e) {
       _showMessage(e.message);
     } catch (_) {
@@ -174,6 +382,23 @@ class _RunScreenState extends State<RunScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  /// 기록(샘플 · GPX · 헬스 커넥트)을 3D 재생 화면으로 연다.
+  void _enterReplayWith(RunData data) {
+    if (_flow.isSetup) {
+      _flow.openReplay();
+      final probe = _probeSubscription;
+      _probeSubscription = null;
+      unawaited(probe?.cancel());
+    }
+    _setData(data);
+  }
+
+  /// 재생 화면을 닫고 시작 화면으로 돌아간다.
+  void _exitReplay() {
+    if (!_flow.closeReplay()) return;
+    unawaited(_enterSetup());
   }
 
   Future<void> _pickGpxFile() async {
@@ -195,7 +420,7 @@ class _RunScreenState extends State<RunScreen> {
       final content = utf8.decode(bytes, allowMalformed: true);
       final data = GpxParser.parse(content, fileName: file.name);
       if (!mounted) return;
-      _setData(data);
+      _enterReplayWith(data);
     } on GpxParseException catch (e) {
       _showMessage(e.message);
     } catch (_) {
@@ -230,7 +455,11 @@ class _RunScreenState extends State<RunScreen> {
         SnackBar(
           content: Text(
             message,
-            style: const TextStyle(color: Color(0xFF04141A), fontSize: 13, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+              color: Color(0xFF04141A),
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           backgroundColor: AppColors.teal,
           behavior: SnackBarBehavior.floating,
@@ -285,7 +514,8 @@ class _RunScreenState extends State<RunScreen> {
       if (!granted) {
         await _showDialog(
           title: '헬스 커넥트 권한이 필요해요',
-          message: '운동 기록을 불러오려면 헬스 커넥트에서 운동 세션 · GPS 경로 · 심박 · 속도 · 거리 읽기 권한을 허용해 주세요.\n'
+          message:
+              '운동 기록을 불러오려면 헬스 커넥트에서 운동 세션 · GPS 경로 · 심박 · 속도 · 거리 읽기 권한을 허용해 주세요.\n'
               '권한은 헬스 커넥트 앱 > 내 건강 앱 > Run3D에서 언제든 바꿀 수 있습니다.',
         );
         return;
@@ -318,7 +548,8 @@ class _RunScreenState extends State<RunScreen> {
   }
 
   Future<void> _loadHealthSession(HealthSession session) async {
-    var detail = await _healthConnect.fetchSessionDetail(session.id, session: session);
+    var detail =
+        await _healthConnect.fetchSessionDetail(session.id, session: session);
     if (!mounted) return;
 
     if (detail.status == HealthSessionDetailStatus.consentRequired) {
@@ -334,7 +565,8 @@ class _RunScreenState extends State<RunScreen> {
         );
         return;
       }
-      detail = await _healthConnect.fetchSessionDetail(session.id, session: session);
+      detail =
+          await _healthConnect.fetchSessionDetail(session.id, session: session);
       if (!mounted) return;
     }
 
@@ -347,7 +579,7 @@ class _RunScreenState extends State<RunScreen> {
           speeds: detail.speeds,
         );
         if (!mounted) return;
-        _setData(data);
+        _enterReplayWith(data);
         _showInfoMessage('헬스 커넥트에서 "${data.title}" 기록을 불러왔습니다.');
       } on HealthRunException catch (e) {
         await _showDialog(title: 'GPS 경로가 없는 운동이에요', message: e.message);
@@ -379,15 +611,20 @@ class _RunScreenState extends State<RunScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: const [
-            _RationaleItem(icon: Icons.directions_run_rounded, text: '운동 기록: 운동 종류 · 시작/종료 시각'),
-            _RationaleItem(icon: Icons.route_rounded, text: 'GPS 경로: 위도 · 경도 · 고도'),
+            _RationaleItem(
+                icon: Icons.directions_run_rounded,
+                text: '운동 기록: 운동 종류 · 시작/종료 시각'),
+            _RationaleItem(
+                icon: Icons.route_rounded, text: 'GPS 경로: 위도 · 경도 · 고도'),
             _RationaleItem(icon: Icons.favorite_rounded, text: '심박: 운동 중 심박수'),
-            _RationaleItem(icon: Icons.speed_rounded, text: '속도 · 거리: 페이스 · 누적 거리'),
+            _RationaleItem(
+                icon: Icons.speed_rounded, text: '속도 · 거리: 페이스 · 누적 거리'),
             SizedBox(height: 12),
             Text(
               'Run3D는 선택한 운동을 기기 안에서만 3D 지도로 보여 주며, 어떤 기록도 외부로 전송하거나 저장하지 않습니다.\n'
               '권한은 헬스 커넥트 앱 > 내 건강 앱 > Run3D에서 언제든 바꿀 수 있습니다.',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.45),
+              style: TextStyle(
+                  color: AppColors.textSecondary, fontSize: 12.5, height: 1.45),
             ),
           ],
         ),
@@ -395,7 +632,8 @@ class _RunScreenState extends State<RunScreen> {
             ? [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+                  child: const Text('닫기',
+                      style: TextStyle(color: AppColors.textSecondary)),
                 ),
                 FilledButton(
                   style: _tealButtonStyle,
@@ -423,12 +661,14 @@ class _RunScreenState extends State<RunScreen> {
         content: const Text(
           '이 운동은 다른 앱이 기록한 GPS 경로를 포함하고 있어요.\n'
           '헬스 커넥트에서 이 운동의 경로 공유를 한 번 허용하면 3D 지도에서 바로 재생할 수 있습니다.',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          style: TextStyle(
+              color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('취소', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text('취소',
+                style: TextStyle(color: AppColors.textSecondary)),
           ),
           FilledButton(
             style: _tealButtonStyle,
@@ -449,12 +689,14 @@ class _RunScreenState extends State<RunScreen> {
         content: const Text(
           '이 기기에는 헬스 커넥트 앱이 설치되어 있지 않아요.\n'
           'Google Play에서 헬스 커넥트를 설치하면 삼성 헬스 · Nike Run Club 등의 러닝 기록을 바로 불러올 수 있습니다.',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          style: TextStyle(
+              color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text('닫기',
+                style: TextStyle(color: AppColors.textSecondary)),
           ),
           FilledButton(
             style: _tealButtonStyle,
@@ -477,12 +719,14 @@ class _RunScreenState extends State<RunScreen> {
         title: '헬스 커넥트 업데이트가 필요해요',
         content: const Text(
           '헬스 커넥트 앱을 최신 버전으로 업데이트한 뒤 다시 시도해 주세요.',
-          style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          style: TextStyle(
+              color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text('닫기',
+                style: TextStyle(color: AppColors.textSecondary)),
           ),
           FilledButton(
             style: _tealButtonStyle,
@@ -505,7 +749,8 @@ class _RunScreenState extends State<RunScreen> {
         title: title,
         content: Text(
           message,
-          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          style: const TextStyle(
+              color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
         actions: [
           FilledButton(
@@ -517,6 +762,8 @@ class _RunScreenState extends State<RunScreen> {
       ),
     );
   }
+
+  // ───────────────────────── 재생 (리플레이) ─────────────────────────
 
   void _togglePlay() {
     final data = _data;
@@ -573,73 +820,6 @@ class _RunScreenState extends State<RunScreen> {
 
   // ───────────────────────── 실시간 러닝 ─────────────────────────
 
-  Future<void> _enterLiveMode() async {
-    if (_loading || _livePhase != LivePhase.inactive) return;
-    _timer?.cancel();
-    _dataBeforeLive = _data;
-    final tracker = LiveRunTracker();
-    _announcedKmCount = 0;
-    _liveSessionId++;
-    _firstFixCompleter = null;
-    _lastAnnouncement = null;
-    unawaited(_tts.stop());
-    setState(() {
-      _playing = false;
-      _livePhase = LivePhase.ready;
-      _liveTracker = tracker;
-      _data = null;
-      _lastSavedGpxPath = null;
-    });
-
-    // 지도를 라이브 추적 모드로 바꾼다. (JS startLiveTrack)
-    if (_mapKey.currentState != null) {
-      _mapKey.currentState!.startLiveTrack();
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _mapKey.currentState?.startLiveTrack();
-      });
-    }
-  }
-
-  Future<void> _startOrResumeLive() async {
-    final tracker = _liveTracker;
-    if (tracker == null || _loading || _finishingLive) return;
-    if (_livePhase != LivePhase.ready && _livePhase != LivePhase.paused) return;
-
-    if (_livePhase == LivePhase.ready) {
-      setState(() => _loading = true);
-      final status = await _liveLocation.ensureReady();
-      if (!mounted) return;
-      setState(() => _loading = false);
-      if (status != LiveLocationStatus.ready) {
-        await _handleLocationStatus(status);
-        return;
-      }
-    }
-
-    final now = DateTime.now();
-    final freshStart = _livePhase == LivePhase.ready;
-    if (freshStart) {
-      tracker.start(now);
-      _announcedKmCount = 0;
-      _lastAnnouncement = null;
-      _liveSessionId++;
-      _firstFixCompleter = Completer<Position>();
-    } else {
-      tracker.resume(now);
-    }
-    _subscribeGps();
-    _startLiveTicker();
-    if (!mounted) return;
-    setState(() => _livePhase = LivePhase.running);
-    if (freshStart) {
-      final startGoal = (_voiceEnabled && _goalEnabled) ? _goal : null;
-      unawaited(_announceStart(_liveSessionId, startGoal, _voiceEnabled));
-    } else if (_voiceEnabled) {
-      unawaited(_speak('이어서 러닝을 시작합니다.'));
-    }
-  }
-
   /// 달리기 시작 직후 첫 GPS 좌표를 기다려 현재 지역 날씨 + 주의사항 + 시작 멘트를 읽는다.
   /// 네트워크·GPS 가 늦거나 실패하면 기본 시작 멘트만 읽고 달리기를 막지 않는다.
   Future<void> _announceStart(int sessionId, RunGoal? goal, bool voice) async {
@@ -653,7 +833,7 @@ class _RunScreenState extends State<RunScreen> {
     } catch (_) {
       report = null;
     }
-    if (!mounted || sessionId != _liveSessionId || _livePhase != LivePhase.running) return;
+    if (!mounted || sessionId != _liveSessionId || !_flow.isRunning) return;
     if (!_voiceEnabled) return;
     final start = RunCoach.buildStartMessage(goal: goal);
     final text = report == null
@@ -672,7 +852,8 @@ class _RunScreenState extends State<RunScreen> {
       try {
         final last = await Geolocator.getLastKnownPosition();
         if (last != null &&
-            DateTime.now().difference(last.timestamp) <= const Duration(minutes: 30)) {
+            DateTime.now().difference(last.timestamp) <=
+                const Duration(minutes: 30)) {
           return last;
         }
       } catch (_) {
@@ -687,28 +868,66 @@ class _RunScreenState extends State<RunScreen> {
     if (!_voiceEnabled || text.trim().isEmpty) return;
     _lastAnnouncement = text;
     if (mounted) setState(() {});
-    final ok = await _tts.speak(text, flush: flush);
-    if (!ok && mounted && !_ttsWarned) {
+    final result = await _tts.speak(text, flush: flush);
+    if (result.ok || result.cancelled || !mounted) return;
+    if (mounted) {
+      final reason = result.error;
+      setState(() {
+        _ttsStatus = TtsStatus(
+          ready: false,
+          korean: _ttsStatus.korean,
+          language: _ttsStatus.language,
+          state: 'FAILED',
+          engine: _ttsStatus.engine,
+          enginePackage: _ttsStatus.enginePackage,
+          lastError: reason ?? _ttsStatus.lastError,
+          mediaVolume: _ttsStatus.mediaVolume,
+          mediaVolumeMax: _ttsStatus.mediaVolumeMax,
+        );
+      });
+    }
+    if (!_ttsWarned) {
       _ttsWarned = true;
-      _showMessage('음성 안내를 재생하지 못했어요. 기기의 텍스트 음성 변환 설정을 확인해 주세요.');
+      _showMessage(
+        '음성 안내를 재생하지 못했어요.${result.error == null ? '' : ' (${result.error})'} '
+        '시작 화면의 TTS 상태 배지를 확인해 주세요.',
+      );
     }
   }
 
   /// 음성 테스트 버튼: TTS 엔진 상태를 확인하고 시작 멘트를 미리 읽어 준다.
   Future<void> _testVoice() async {
-    final status = await _tts.ensureReady();
-    if (!mounted) return;
-    if (!status.ready) {
-      _showMessage(
-        '이 기기에서 음성 안내를 사용할 수 없어요. 설정 > 언어 및 입력 > 텍스트 음성 변환에서 음성 엔진과 한국어 음성을 설치해 주세요.',
-      );
-      return;
-    }
-    final goal = _goalEnabled ? _goal : null;
-    final text = '음성 안내 테스트입니다. ${RunCoach.buildStartMessage(goal: goal)}';
-    final ok = await _tts.speak(text, flush: true);
-    if (!ok && mounted) {
-      _showMessage('음성 테스트를 재생하지 못했어요.');
+    if (_ttsTestBusy) return;
+    setState(() => _ttsTestBusy = true);
+    try {
+      final status = await _tts.ensureReady();
+      if (!mounted) return;
+      setState(() => _ttsStatus = status);
+      if (!status.ready) {
+        final reason = status.lastError ?? '사용 가능한 TTS 엔진이 없어요';
+        _showMessage(
+          '음성 안내를 사용할 수 없어요. ($reason)\n'
+          '설정 > 언어 및 입력 > 텍스트 음성 변환에서 음성 엔진과 한국어 음성을 확인해 주세요.',
+        );
+        return;
+      }
+      final goal = _goalEnabled ? _goal : null;
+      final text = '음성 안내 테스트입니다. ${RunCoach.buildStartMessage(goal: goal)}';
+      final result = await _tts.speak(text, flush: true);
+      if (!mounted) return;
+      final latest = await _tts.status();
+      if (!mounted) return;
+      setState(() => _ttsStatus = latest);
+      if (!result.ok) {
+        _showMessage('음성 테스트를 재생하지 못했어요. ${result.error ?? ''}');
+        return;
+      }
+      final volumeNote = (latest.mediaVolume != null && latest.mediaVolume == 0)
+          ? ' · 미디어 볼륨 0'
+          : '';
+      _showInfoMessage('음성 테스트 재생 · ${latest.badgeText}$volumeNote');
+    } finally {
+      if (mounted) setState(() => _ttsTestBusy = false);
     }
   }
 
@@ -722,12 +941,14 @@ class _RunScreenState extends State<RunScreen> {
           title: '위치 서비스가 꺼져 있어요',
           content: const Text(
             '실시간 러닝을 기록하려면 기기의 위치 서비스(GPS)를 켜 주세요.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+            style: TextStyle(
+                color: AppColors.textSecondary, fontSize: 13, height: 1.45),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+              child: const Text('닫기',
+                  style: TextStyle(color: AppColors.textSecondary)),
             ),
             FilledButton(
               style: _tealButtonStyle,
@@ -751,12 +972,14 @@ class _RunScreenState extends State<RunScreen> {
           content: const Text(
             '실시간 러닝은 위치 권한이 필요해요.\n'
             '앱 설정 > 권한 > 위치에서 위치 접근을 허용해 주세요.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+            style: TextStyle(
+                color: AppColors.textSecondary, fontSize: 13, height: 1.45),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+              child: const Text('닫기',
+                  style: TextStyle(color: AppColors.textSecondary)),
             ),
             FilledButton(
               style: _tealButtonStyle,
@@ -791,7 +1014,7 @@ class _RunScreenState extends State<RunScreen> {
 
   void _onPosition(Position position) {
     final tracker = _liveTracker;
-    if (tracker == null || _livePhase != LivePhase.running) return;
+    if (tracker == null || !_flow.isRunning) return;
 
     final result = tracker.addPosition(
       LiveSample(
@@ -800,8 +1023,12 @@ class _RunScreenState extends State<RunScreen> {
         ele: position.altitude.isFinite ? position.altitude : 0,
         accuracy: position.accuracy,
         time: position.timestamp,
-        heading: position.heading.isFinite && position.heading >= 0 ? position.heading : null,
-        speed: position.speed.isFinite && position.speed >= 0 ? position.speed : null,
+        heading: position.heading.isFinite && position.heading >= 0
+            ? position.heading
+            : null,
+        speed: position.speed.isFinite && position.speed >= 0
+            ? position.speed
+            : null,
       ),
     );
     if (!result.accepted) return;
@@ -832,7 +1059,8 @@ class _RunScreenState extends State<RunScreen> {
     final marker = markers.last;
     final previous = markers.length >= 2 ? markers[markers.length - 2] : null;
     final elapsedAtKm = tracker.elapsed[marker.index];
-    final previousElapsed = previous == null ? 0.0 : tracker.elapsed[previous.index];
+    final previousElapsed =
+        previous == null ? 0.0 : tracker.elapsed[previous.index];
     final split = elapsedAtKm - previousElapsed;
     final feedback = RunCoach.buildKmFeedback(
       km: marker.km,
@@ -847,14 +1075,14 @@ class _RunScreenState extends State<RunScreen> {
   void _startLiveTicker() {
     _liveTimer?.cancel();
     _liveTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (!mounted || _livePhase != LivePhase.running) return;
+      if (!mounted || !_flow.isLive) return;
       setState(() {});
     });
   }
 
   Future<void> _pauseLive() async {
     final tracker = _liveTracker;
-    if (tracker == null || _livePhase != LivePhase.running) return;
+    if (tracker == null || !_flow.pause()) return;
     tracker.pause(DateTime.now());
     await _gpsSubscription?.cancel();
     _gpsSubscription = null;
@@ -862,13 +1090,24 @@ class _RunScreenState extends State<RunScreen> {
     _liveTimer = null;
     unawaited(_tts.stop());
     if (!mounted) return;
-    setState(() => _livePhase = LivePhase.paused);
+    setState(() {});
+  }
+
+  Future<void> _resumeLive() async {
+    final tracker = _liveTracker;
+    if (tracker == null || !_flow.resume()) return;
+    tracker.resume(DateTime.now());
+    _subscribeGps();
+    _startLiveTicker();
+    if (!mounted) return;
+    setState(() {});
+    if (_voiceEnabled) unawaited(_speak('이어서 러닝을 시작합니다.'));
   }
 
   Future<void> _finishLive() async {
     final tracker = _liveTracker;
     if (tracker == null || _finishingLive) return;
-    if (_livePhase != LivePhase.running && _livePhase != LivePhase.paused) return;
+    if (!_flow.isRunning && !_flow.isPaused) return;
 
     if (tracker.length < 2) {
       _showMessage('기록된 GPS 지점이 부족해 GPX로 저장할 수 없어요. 조금 더 달린 뒤 저장해 주세요.');
@@ -876,7 +1115,7 @@ class _RunScreenState extends State<RunScreen> {
     }
 
     setState(() => _finishingLive = true);
-    if (_livePhase == LivePhase.running) {
+    if (_flow.isRunning) {
       tracker.pause(DateTime.now());
     }
     await _gpsSubscription?.cancel();
@@ -897,11 +1136,10 @@ class _RunScreenState extends State<RunScreen> {
       if (!mounted) return;
       _liveSessionId++;
       _firstFixCompleter = null;
+      _flow.finishToReplay();
       setState(() {
         _lastSavedGpxPath = file.path;
-        _livePhase = LivePhase.inactive;
         _liveTracker = null;
-        _dataBeforeLive = null;
       });
 
       // 즉시 방금 기록으로 리플레이 모드 전환 + 재생 시작.
@@ -918,10 +1156,10 @@ class _RunScreenState extends State<RunScreen> {
       await _showSavedDialog(file.path, runData);
     } on FileSystemException {
       _showMessage('GPX 파일을 저장하지 못했어요.');
-      if (mounted) setState(() => _livePhase = LivePhase.paused);
+      if (mounted) setState(() {});
     } catch (_) {
       _showMessage('GPX 저장에 실패했어요.');
-      if (mounted) setState(() => _livePhase = LivePhase.paused);
+      if (mounted) setState(() {});
     } finally {
       if (mounted) setState(() => _finishingLive = false);
     }
@@ -941,7 +1179,8 @@ class _RunScreenState extends State<RunScreen> {
             const Text(
               'GPX 파일을 앱 문서 폴더에 저장했어요.\n'
               '3D 리플레이로 바로 전환했습니다.',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+              style: TextStyle(
+                  color: AppColors.textSecondary, fontSize: 13, height: 1.45),
             ),
             const SizedBox(height: 10),
             Container(
@@ -967,7 +1206,8 @@ class _RunScreenState extends State<RunScreen> {
                   Text(
                     '${(data.totalDistance / 1000.0).toStringAsFixed(2)} km · '
                     '${RunData.formatDuration(data.totalElapsed)} · ${data.points.length}개 지점',
-                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
+                    style: const TextStyle(
+                        color: AppColors.textSecondary, fontSize: 11.5),
                   ),
                 ],
               ),
@@ -977,7 +1217,8 @@ class _RunScreenState extends State<RunScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+            child: const Text('닫기',
+                style: TextStyle(color: AppColors.textSecondary)),
           ),
           FilledButton.icon(
             style: _tealButtonStyle,
@@ -1017,7 +1258,7 @@ class _RunScreenState extends State<RunScreen> {
   }
 
   Future<void> _exitLiveMode() async {
-    if (_livePhase == LivePhase.inactive || _finishingLive) return;
+    if (!_flow.isLive || _finishingLive) return;
     final tracker = _liveTracker;
     if (tracker != null && tracker.length > 0) {
       final confirmed = await showDialog<bool>(
@@ -1027,20 +1268,25 @@ class _RunScreenState extends State<RunScreen> {
           title: '실시간 러닝을 종료할까요?',
           content: const Text(
             '지금까지 기록한 내용은 저장되지 않아요.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+            style: TextStyle(
+                color: AppColors.textSecondary, fontSize: 13, height: 1.45),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('계속 달리기', style: TextStyle(color: AppColors.textSecondary)),
+              child: const Text('계속 달리기',
+                  style: TextStyle(color: AppColors.textSecondary)),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.heart,
                 foregroundColor: const Color(0xFF14060A),
-                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                textStyle:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
               ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('종료'),
@@ -1051,7 +1297,9 @@ class _RunScreenState extends State<RunScreen> {
       if (confirmed != true || !mounted) return;
     }
 
-    if (_livePhase == LivePhase.running) {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    if (_flow.isRunning) {
       tracker?.pause(DateTime.now());
     }
     await _gpsSubscription?.cancel();
@@ -1063,121 +1311,166 @@ class _RunScreenState extends State<RunScreen> {
     unawaited(_tts.stop());
     _mapKey.currentState?.endLiveTrack();
     if (!mounted) return;
+    _flow.exitLive();
     setState(() {
-      _livePhase = LivePhase.inactive;
       _liveTracker = null;
+      _countdown = null;
     });
-    final previous = _dataBeforeLive;
-    _dataBeforeLive = null;
-    if (previous != null) {
-      _setData(previous);
-    } else {
-      await _loadSample();
-    }
+    unawaited(_enterSetup());
   }
+
+  // ───────────────────────── 화면 ─────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final isLive = _livePhase != LivePhase.inactive;
-    final data = isLive ? null : _data;
-    final index = data == null ? 0 : _index.clamp(0, data.length - 1);
-    final point = data == null ? null : data.points[index];
-    final tracker = _liveTracker;
-    final liveData = isLive && tracker != null && tracker.length > 0 ? tracker.buildRunData() : null;
+    switch (_flow.stage) {
+      case RunStage.setup:
+        return _buildSetup();
+      case RunStage.countdown:
+        return _buildCountdown();
+      case RunStage.running:
+      case RunStage.paused:
+        return Scaffold(
+          backgroundColor: AppColors.background,
+          body: _buildLiveBody(),
+        );
+      case RunStage.replay:
+        return _buildReplay();
+    }
+  }
 
+  Widget _buildSetup() {
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-          child: Column(
-            children: [
-              isLive ? _buildLiveHeader(tracker) : _buildHeader(data),
-              const SizedBox(height: 8),
-              if (isLive) ...[
-                _buildLiveHud(tracker),
-                const SizedBox(height: 8),
-                _buildGoalBar(),
-              ] else
-                HudCard(
-                  distance: data == null
-                      ? '0.00'
-                      : (data.distances[index] / 1000.0).toStringAsFixed(2),
-                  pace: data == null ? '0:00' : RunData.formatPace(data.paces[index]),
-                  elapsed: data == null
-                      ? '0:00'
-                      : RunData.formatDuration(data.elapsed[index]),
-                  elevation: point == null ? '0' : point.ele.round().toString(),
-                  cadence: point == null ? '0' : (point.cadence ?? 0).toString(),
-                  heartRate: point == null ? '0' : (point.hr ?? 0).toString(),
-                ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(18),
-                        ),
-                        child: Map3DView(key: _mapKey, data: data, index: index),
-                      ),
-                    ),
-                    SizedBox(
-                      height: 152,
-                      child: liveData != null
-                          ? ElevationPaceChart(data: liveData, index: liveData.length - 1)
-                          : (data == null
-                              ? _ChartPlaceholder(
-                                  text: isLive ? 'GPS 신호를 기다리는 중...' : '그래프를 준비하고 있습니다...',
-                                )
-                              : ElevationPaceChart(data: data, index: index)),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              isLive ? _buildLiveControls() : _buildControls(),
-            ],
-          ),
+        child: LiveStartScreen(
+          goal: _goal,
+          goalEnabled: _goalEnabled,
+          voiceEnabled: _voiceEnabled,
+          gpsStatus: _gpsStatus,
+          ttsStatus: _ttsStatus,
+          ttsBusy: _ttsTestBusy,
+          busy: _loading,
+          onGoalChanged: (goal) => setState(() => _goal = goal),
+          onGoalEnabledChanged: (enabled) =>
+              setState(() => _goalEnabled = enabled),
+          onVoiceEnabledChanged: (enabled) {
+            setState(() => _voiceEnabled = enabled);
+            if (!enabled) unawaited(_tts.stop());
+          },
+          onTestVoice: _testVoice,
+          onGpsTap: _onGpsStatusTap,
+          onStart: _onStartPressed,
+          onPickGpx: _pickGpxFile,
+          onHealthConnect: _openHealthConnect,
+          onLoadSample: _loadSample,
         ),
       ),
     );
   }
 
-  Widget _buildGoalBar() {
-    final summary = _lastAnnouncement == null
-        ? '목표 페이스 ${RunData.formatPace(_goal.targetPaceSecondsPerKm)}/km'
-        : '최근 안내: $_lastAnnouncement';
-    return GoalBar(
+  /// 카운트다운 중에는 3D 지도 화면을 뒤에 미리 띄워 두고 전체 화면 오버레이를 덮는다.
+  Widget _buildCountdown() {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Stack(
+        children: [
+          Positioned.fill(child: IgnorePointer(child: _buildLiveBody())),
+          Positioned.fill(
+            child: CountdownOverlay(
+              step: _countdown?.current,
+              goal: _goalEnabled ? _goal : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveBody() {
+    final tracker = _liveTracker;
+    final liveData =
+        tracker != null && tracker.length > 0 ? tracker.buildRunData() : null;
+    final running = _flow.isRunning;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+        child: Column(
+          children: [
+            _buildLiveHeader(tracker),
+            const SizedBox(height: 8),
+            _buildLiveHud(tracker),
+            const SizedBox(height: 8),
+            _buildLiveProgressCard(tracker),
+            const SizedBox(height: 8),
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(18),
+                      ),
+                      child: Map3DView(key: _mapKey, data: null, index: 0),
+                    ),
+                  ),
+                  SizedBox(
+                    height: 118,
+                    child: liveData != null
+                        ? ElevationPaceChart(
+                            data: liveData,
+                            index: liveData.length - 1,
+                          )
+                        : const _ChartPlaceholder(text: 'GPS 신호를 기다리는 중...'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            _buildLiveControls(running),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLiveProgressCard(LiveRunTracker? tracker) {
+    final distance = tracker?.totalDistance ?? 0.0;
+    final elapsed = (tracker != null && tracker.isStarted)
+        ? tracker.elapsedAt(DateTime.now())
+        : 0.0;
+    final progress = GoalProgress.compute(
       goal: _goal,
       goalEnabled: _goalEnabled,
+      distanceMeters: distance,
+      elapsedSeconds: elapsed,
+    );
+    final splits =
+        tracker == null ? const <KmSplit>[] : KmSplit.fromTracker(tracker);
+    return GoalProgressCard(
+      progress: progress,
+      splits: splits,
       voiceEnabled: _voiceEnabled,
-      editable: _livePhase == LivePhase.ready,
-      statusText: summary,
-      onGoalChanged: (goal) => setState(() => _goal = goal),
-      onGoalEnabledChanged: (enabled) => setState(() => _goalEnabled = enabled),
+      lastAnnouncement: _lastAnnouncement,
       onVoiceEnabledChanged: (enabled) {
         setState(() => _voiceEnabled = enabled);
         if (!enabled) unawaited(_tts.stop());
       },
-      onTestVoice: _testVoice,
     );
   }
 
   Widget _buildLiveHeader(LiveRunTracker? tracker) {
-    final phase = _livePhase;
     final String status;
-    if (phase == LivePhase.ready) {
-      status = '시작을 누르면 기록을 시작합니다';
-    } else if (phase == LivePhase.paused) {
+    if (_flow.isCountdown) {
+      status = '카운트다운 중';
+    } else if (_flow.isPaused) {
       status = '일시정지됨';
     } else if (tracker == null || tracker.isEmpty) {
       status = 'GPS 신호를 기다리는 중...';
     } else {
       status = '기록 중';
     }
-    final running = phase == LivePhase.running;
+    final running = _flow.isRunning;
     return SizedBox(
       height: 24,
       child: Row(
@@ -1262,7 +1555,7 @@ class _RunScreenState extends State<RunScreen> {
     final hasPoint = tracker != null && tracker.lastPoint != null;
     final distanceKm = tracker == null ? 0.0 : tracker.totalDistance / 1000.0;
     final pace = tracker?.currentPace;
-    final elapsed = tracker == null || _livePhase == LivePhase.ready
+    final elapsed = tracker == null || !tracker.isStarted
         ? 0.0
         : tracker.elapsedAt(DateTime.now());
     return HudCard(
@@ -1281,28 +1574,16 @@ class _RunScreenState extends State<RunScreen> {
     );
   }
 
-  Widget _buildLiveControls() {
-    final ready = _livePhase == LivePhase.ready;
-    final running = _livePhase == LivePhase.running;
-    final paused = _livePhase == LivePhase.paused;
+  Widget _buildLiveControls(bool running) {
     final busy = _loading || _finishingLive;
     return Row(
       children: [
         Expanded(
           child: _ActionButton(
-            icon: Icons.play_arrow_rounded,
-            label: '시작',
-            onTap: (!busy && (ready || paused)) ? _startOrResumeLive : null,
-            filled: true,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: _ActionButton(
-            icon: Icons.pause_rounded,
-            label: '일시정지',
-            onTap: (!busy && running) ? _pauseLive : null,
-            filled: false,
+            icon: running ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            label: running ? '일시정지' : '계속하기',
+            onTap: busy ? null : (running ? _pauseLive : _resumeLive),
+            filled: !running,
           ),
         ),
         const SizedBox(width: 8),
@@ -1310,7 +1591,7 @@ class _RunScreenState extends State<RunScreen> {
           child: _ActionButton(
             icon: Icons.flag_rounded,
             label: '완주·저장',
-            onTap: (!busy && (running || paused)) ? _finishLive : null,
+            onTap: busy ? null : _finishLive,
             filled: true,
           ),
         ),
@@ -1318,10 +1599,67 @@ class _RunScreenState extends State<RunScreen> {
     );
   }
 
+  Widget _buildReplay() {
+    final data = _data;
+    final index = data == null ? 0 : _index.clamp(0, data.length - 1);
+    final point = data == null ? null : data.points[index];
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+          child: Column(
+            children: [
+              _buildHeader(data),
+              const SizedBox(height: 8),
+              HudCard(
+                distance: data == null
+                    ? '0.00'
+                    : (data.distances[index] / 1000.0).toStringAsFixed(2),
+                pace: data == null
+                    ? '0:00'
+                    : RunData.formatPace(data.paces[index]),
+                elapsed: data == null
+                    ? '0:00'
+                    : RunData.formatDuration(data.elapsed[index]),
+                elevation: point == null ? '0' : point.ele.round().toString(),
+                cadence: point == null ? '0' : (point.cadence ?? 0).toString(),
+                heartRate: point == null ? '0' : (point.hr ?? 0).toString(),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(18),
+                        ),
+                        child:
+                            Map3DView(key: _mapKey, data: data, index: index),
+                      ),
+                    ),
+                    SizedBox(
+                      height: 152,
+                      child: data == null
+                          ? const _ChartPlaceholder(text: '그래프를 준비하고 있습니다...')
+                          : ElevationPaceChart(data: data, index: index),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildReplayControls(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader(RunData? data) {
-    final text = data == null
-        ? 'GPX 러닝 기록 · Run3D'
-        : '${data.title} · ${data.device}';
+    final text =
+        data == null ? 'GPX 러닝 기록 · Run3D' : '${data.title} · ${data.device}';
     return SizedBox(
       height: 24,
       child: Row(
@@ -1385,7 +1723,7 @@ class _RunScreenState extends State<RunScreen> {
     );
   }
 
-  Widget _buildControls() {
+  Widget _buildReplayControls() {
     final hasData = _data != null;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1443,7 +1781,7 @@ class _RunScreenState extends State<RunScreen> {
               child: _ActionButton(
                 icon: Icons.sensors_rounded,
                 label: '실시간 러닝',
-                onTap: _loading ? null : _enterLiveMode,
+                onTap: _loading ? null : _exitReplay,
                 filled: true,
               ),
             ),
@@ -1476,7 +1814,10 @@ class _ChartPlaceholder extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [AppColors.chartBackgroundTop, AppColors.chartBackgroundBottom],
+          colors: [
+            AppColors.chartBackgroundTop,
+            AppColors.chartBackgroundBottom
+          ],
         ),
       ),
       alignment: Alignment.center,
@@ -1569,7 +1910,9 @@ class _SpeedChip extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                color: selected ? const Color(0xFF04141A) : AppColors.textSecondary,
+                color: selected
+                    ? const Color(0xFF04141A)
+                    : AppColors.textSecondary,
                 fontSize: 13,
                 fontWeight: FontWeight.w800,
                 height: 1.0,
