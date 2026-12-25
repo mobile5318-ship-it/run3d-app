@@ -24,6 +24,7 @@ void main() {
         'lastError': null,
         'mediaVolume': 7,
         'mediaVolumeMax': 15,
+        'voice': 'ko-kr-x-ism-local',
       });
       expect(status.ready, true);
       expect(status.korean, true);
@@ -33,7 +34,15 @@ void main() {
       expect(status.enginePackage, 'com.samsung.SMT');
       expect(status.mediaVolume, 7);
       expect(status.mediaVolumeMax, 15);
+      expect(status.voice, 'ko-kr-x-ism-local');
+      expect(status.voiceLabel, 'ko-kr-x-ism-local');
       expect(status.badgeText, 'TTS 준비됨 · Samsung TTS · 한국어');
+    });
+
+    test('보이스가 없으면 기본 보이스로 표시한다', () {
+      const status = TtsStatus(ready: true, korean: true, state: 'READY');
+      expect(status.voice, isNull);
+      expect(status.voiceLabel, '기본 보이스');
     });
 
     test('배지 문구: 준비됨 · 한국어 음성 없음 · 실패 · 준비 중', () {

@@ -11,7 +11,13 @@ import 'package:share_plus/share_plus.dart';
 
 import 'app_colors.dart';
 import 'models/health_session.dart';
+import 'models/run_challenge.dart';
 import 'models/run_data.dart';
+import 'models/run_record.dart';
+import 'screens/activity_screen.dart';
+import 'screens/challenge_screen.dart';
+import 'services/challenge_repository.dart';
+import 'services/challenge_service.dart';
 import 'services/gps_status.dart';
 import 'services/gpx_parser.dart';
 import 'services/health_connect_service.dart';
@@ -20,10 +26,12 @@ import 'services/live_location_service.dart';
 import 'services/live_run_tracker.dart';
 import 'services/run_coach.dart';
 import 'services/run_flow.dart';
+import 'services/run_history_repository.dart';
 import 'services/run_progress.dart';
 import 'services/start_countdown.dart';
 import 'services/tts_service.dart';
 import 'services/weather_service.dart';
+import 'widgets/app_menu_drawer.dart';
 import 'widgets/countdown_overlay.dart';
 import 'widgets/elevation_pace_chart.dart';
 import 'widgets/free_run_card.dart';
@@ -32,6 +40,8 @@ import 'widgets/health_session_sheet.dart';
 import 'widgets/hud_card.dart';
 import 'widgets/live_start_screen.dart';
 import 'widgets/map_3d_view.dart';
+import 'widgets/stamp_earned_dialog.dart';
+import 'widgets/voice_status_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -130,6 +140,14 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
   String? _lastAnnouncement;
   bool _ttsWarned = false;
 
+  // ── v1.6.0: 햄버거 메뉴 · 누적 활동 · 챌린지 스탬프 ──
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final RunHistoryRepository _history = RunHistoryRepository();
+  final ChallengeRepository _challengeRepo = ChallengeRepository();
+
+  /// 지금 재생 중인 기록이 '내 활동'의 저장 기록이면 그 id. (아니면 null)
+  String? _currentRecordId;
+
   @override
   void initState() {
     super.initState();
@@ -144,6 +162,8 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       if (mounted) unawaited(_enterSetup());
     });
     unawaited(_checkPendingRationale());
+    unawaited(_history.load());
+    unawaited(_challengeRepo.load());
   }
 
   @override
@@ -199,6 +219,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _probePosition = null;
     _playing = false;
     _finishingLive = false;
+    _currentRecordId = null;
     if (_flow.isReplay) _flow.closeReplay();
     _flow.exitLive();
     if (mounted) {
@@ -397,6 +418,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
   }
 
   /// 기록(샘플 · GPX · 헬스 커넥트)을 3D 재생 화면으로 연다.
+  /// (`내 활동`에 이미 저장된 기록이 아니므로 활동에 저장 버튼이 보인다.)
   void _enterReplayWith(RunData data) {
     if (_flow.isSetup) {
       _flow.openReplay();
@@ -404,7 +426,105 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       _probeSubscription = null;
       unawaited(probe?.cancel());
     }
+    _currentRecordId = null;
     _setData(data);
+  }
+
+  /// `📊 활동` → 상세 → `3D 지도로 재생` 으로 연 기록을 재생 화면에 띄운다.
+  void _openRecordReplay(RunRecord record) {
+    if (_flow.isSetup) {
+      _flow.openReplay();
+      final probe = _probeSubscription;
+      _probeSubscription = null;
+      unawaited(probe?.cancel());
+    }
+    if (!_flow.isReplay) return;
+    _currentRecordId = record.id;
+    _setData(record.toRunData());
+  }
+
+  // ───────────────────────── 메뉴 · 활동 · 챌린지 (v1.6.0) ─────────────────────────
+
+  /// `≡` 메뉴의 📊 활동 화면을 연다. 상세에서 3D 재생을 고르면 그 기록을 재생한다.
+  Future<void> _openActivityScreen() async {
+    final result = await Navigator.of(context).push<RunRecord>(
+      MaterialPageRoute(
+        builder: (_) => ActivityScreen(history: _history),
+      ),
+    );
+    if (!mounted) return;
+    if (result != null) {
+      _openRecordReplay(result);
+    } else {
+      setState(() {});
+    }
+  }
+
+  /// `≡` 메뉴의 🏆 챌린지 화면을 연다.
+  Future<void> _openChallengeScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ChallengeScreen(
+          history: _history,
+          challenges: _challengeRepo,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// `≡` 메뉴의 🔊 음성 안내 상태 시트를 연다.
+  Future<void> _openVoiceStatus() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.card,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => VoiceStatusSheet(
+        initialStatus: _ttsStatus,
+        onRefresh: () async {
+          final status = await _tts.ensureReady();
+          if (mounted) setState(() => _ttsStatus = status);
+          return status;
+        },
+      ),
+    );
+  }
+
+  /// 지금까지의 기록으로 새로 달성한 챌린지 스탬프를 스탬프함에 저장하고 돌려준다.
+  Future<List<RunStamp>> _syncStamps() async {
+    if (!_challengeRepo.isLoaded) await _challengeRepo.load();
+    final fresh = ChallengeService.collectNewStamps(
+      records: _history.records,
+      stamps: _challengeRepo.stamps,
+      now: DateTime.now(),
+    );
+    if (fresh.isNotEmpty) await _challengeRepo.addStamps(fresh);
+    return fresh;
+  }
+
+  /// 재생 중인 GPX · 헬스 커넥트 기록을 '내 활동'에 저장한다.
+  Future<void> _saveReplayToActivity() async {
+    final data = _data;
+    if (data == null) return;
+    if (_currentRecordId != null) {
+      _showInfoMessage('이미 내 활동에 저장된 기록이에요.');
+      return;
+    }
+    try {
+      final record = await _history.addRun(data);
+      final fresh = await _syncStamps();
+      if (!mounted) return;
+      setState(() => _currentRecordId = record.id);
+      _showInfoMessage('내 활동에 저장했어요. (${record.title})');
+      if (fresh.isNotEmpty) {
+        await showStampEarnedDialog(context, fresh);
+      }
+    } catch (_) {
+      _showMessage('활동에 저장하지 못했어요.');
+    }
   }
 
   /// 재생 화면을 닫고 시작 화면으로 돌아간다.
@@ -910,6 +1030,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
           lastError: reason ?? _ttsStatus.lastError,
           mediaVolume: _ttsStatus.mediaVolume,
           mediaVolumeMax: _ttsStatus.mediaVolumeMax,
+          voice: _ttsStatus.voice,
         );
       });
     }
@@ -1141,6 +1262,20 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       await file.writeAsString(tracker.buildGpx(), flush: true);
 
       final runData = tracker.buildRunData();
+
+      // v1.6.0: 완주·저장할 때마다 '내 활동'(activity/run_history.json)에 자동 누적 저장.
+      RunRecord? savedRecord;
+      List<RunStamp> newStamps = const <RunStamp>[];
+      try {
+        savedRecord = await _history.addRun(
+          runData,
+          title: RunRecord.defaultTitleFor(runData.startTime ?? start),
+        );
+        newStamps = await _syncStamps();
+      } catch (_) {
+        // 활동 기록 저장 실패가 GPX 저장 · 리플레이를 막지 않게 한다.
+      }
+
       _mapKey.currentState?.endLiveTrack();
       if (!mounted) return;
       _liveSessionId++;
@@ -1149,6 +1284,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       setState(() {
         _lastSavedGpxPath = file.path;
         _liveTracker = null;
+        _currentRecordId = savedRecord?.id;
       });
 
       // 즉시 방금 기록으로 리플레이 모드 전환 + 재생 시작.
@@ -1160,7 +1296,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         goal: _goalEnabled ? _goal : null,
       );
       unawaited(_speak(finishMessage));
-      await _showSavedDialog(file.path, runData);
+      await _showSavedDialog(file.path, runData, newStamps: newStamps);
     } on FileSystemException {
       _showMessage('GPX 파일을 저장하지 못했어요.');
       if (mounted) setState(() {});
@@ -1172,9 +1308,13 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _showSavedDialog(String path, RunData data) {
+  Future<void> _showSavedDialog(
+    String path,
+    RunData data, {
+    List<RunStamp> newStamps = const <RunStamp>[],
+  }) async {
     final fileName = path.split('/').last;
-    return showDialog<void>(
+    await showDialog<void>(
       context: context,
       builder: (dialogContext) => _DarkDialog(
         icon: Icons.flag_rounded,
@@ -1184,7 +1324,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'GPX 파일을 앱 문서 폴더에 저장했어요.\n'
+              'GPX 파일과 활동 기록을 앱 문서 폴더에 저장했어요.\n'
               '3D 리플레이로 바로 전환했습니다.',
               style: TextStyle(
                   color: AppColors.textSecondary, fontSize: 13, height: 1.45),
@@ -1239,6 +1379,10 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         ],
       ),
     );
+    // 방금 달성한 챌린지가 있으면 게임 퀘스트 보상처럼 "스탬프 획득!" 연출을 띄운다.
+    if (newStamps.isNotEmpty && mounted) {
+      await showStampEarnedDialog(context, newStamps);
+    }
   }
 
   Future<void> _shareGpx([String? path]) async {
@@ -1348,23 +1492,31 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
 
   Widget _buildSetup() {
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: AppColors.background,
+      drawer: AppMenuDrawer(
+        ttsStatus: _ttsStatus,
+        onHome: () {},
+        onActivity: _openActivityScreen,
+        onChallenges: _openChallengeScreen,
+        onPickGpx: _pickGpxFile,
+        onHealthConnect: _openHealthConnect,
+        onLoadSample: _loadSample,
+        onVoiceStatus: _openVoiceStatus,
+      ),
       body: SafeArea(
         child: LiveStartScreen(
           goal: _goal,
           goalMode: _goalEnabled,
           gpsStatus: _gpsStatus,
-          ttsStatus: _ttsStatus,
           busy: _loading,
           map: _buildSetupMap(),
+          onMenuTap: () => _scaffoldKey.currentState?.openDrawer(),
           onGoalChanged: (goal) => setState(() => _goal = goal),
           onGoalModeChanged: (goalMode) =>
               setState(() => _goalEnabled = goalMode),
           onGpsTap: _onGpsStatusTap,
           onStart: _onStartPressed,
-          onPickGpx: _pickGpxFile,
-          onHealthConnect: _openHealthConnect,
-          onLoadSample: _loadSample,
         ),
       ),
     );
@@ -1776,6 +1928,27 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
+          if (data != null && _currentRecordId == null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Semantics(
+                button: true,
+                label: '활동에 저장',
+                child: InkResponse(
+                  key: const ValueKey('replay-save-activity'),
+                  onTap: _loading ? null : _saveReplayToActivity,
+                  radius: 18,
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.bookmark_add_rounded,
+                      size: 18,
+                      color: AppColors.teal,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_lastSavedGpxPath != null)
             Padding(
               padding: const EdgeInsets.only(left: 4),

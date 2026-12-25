@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import java.util.Locale
 
@@ -31,8 +32,13 @@ import java.util.Locale
  *    타임아웃 시 다음 엔진으로 넘어간다. `ko-KR → ko → 기기 기본 로케일` 순으로 언어를
  *    폴백하고, 초기화 전/실패 상태에서 `speak` 가 오면 다시 초기화를 시작한다.
  * 4. 진단: `status()` 로 연결된 엔진 이름 · 초기화 상태 · 한국어 음성 여부 · 마지막 오류 ·
- *    미디어 볼륨을 Flutter 로 돌려줘 시작 화면 배지에 그대로 표시한다.
+ *    미디어 볼륨 · 선택된 보이스 이름을 Flutter 로 돌려줘 `≡` 메뉴의 음성 안내 정보에 표시한다.
  *    `speak` 는 결과(`ok`, `error`, `cancelled`)를 비동기 콜백으로 돌려줘 실패를 숨기지 않는다.
+ * 5. 여성 아나운서 보이스 (v1.6.0): 한국어 초기화 후 `tts.voices` 를 조회해 여성 보이스 키워드
+ *    (`female` · `woman` · `여성` · `ko-kr-x-ism` · `ko-kr-x-koc` · `kr-f` · `yuna` · `seoyeon` 등)와
+ *    로컬 · 고품질 여부로 점수를 매겨 가장 여성 아나운서 톤에 가까운 한국어 보이스를 고른다.
+ *    보이스가 없거나 성별 구분이 안 되는 기본 보이스여도 차분하고 또렷한 여성 아나운서 톤이
+ *    나오도록 피치 1.08 · 말하기 속도 0.98 을 기본 적용한다.
  *
  * 모든 공개 메서드는 메인 스레드에서 호출된다(MethodChannel 핸들러).
  */
@@ -41,6 +47,19 @@ object TtsSpeaker {
     private const val INIT_TIMEOUT_MS = 6000L
     private const val RELEASE_FOCUS_DELAY_MS = 400L
     private const val MAX_FALLBACK_ENGINES = 3
+
+    /** 여성 아나운서 톤 기본 피치 · 말하기 속도 (v1.6.0). */
+    private const val FEMALE_PITCH = 1.08f
+    private const val FEMALE_SPEECH_RATE = 0.98f
+
+    /** 한국어 여성 보이스 이름에 흔히 들어가는 키워드. */
+    private val FEMALE_VOICE_KEYWORDS = listOf(
+        "female", "woman", "여성", "kr-f", "ko-kr-x-ism", "ko-kr-x-koc",
+        "yuna", "seoyeon", "sora", "jiyeon", "heami", "nari", "sumi",
+    )
+
+    /** 남성으로 명시된 보이스 이름 키워드 (female 에는 male 이 포함되므로 female 여부를 먼저 본다). */
+    private val MALE_VOICE_KEYWORDS = listOf("male", "man", "남성")
 
     enum class InitState { NONE, INITIALIZING, READY, FAILED }
 
@@ -59,6 +78,7 @@ object TtsSpeaker {
     private var languageTag: String? = null
     private var engineLabel: String? = null
     private var enginePackage: String? = null
+    private var voiceName: String? = null
     private var preferredEngine: String? = null
     private var lastError: String? = null
     private var audioAttributes: AudioAttributes? = null
@@ -174,6 +194,7 @@ object TtsSpeaker {
             "lastError" to lastError,
             "mediaVolume" to volume,
             "mediaVolumeMax" to max,
+            "voice" to voiceName,
         )
     }
 
@@ -185,6 +206,7 @@ object TtsSpeaker {
         state = InitState.INITIALIZING
         attemptIndex = 0
         lastError = null
+        voiceName = null
         candidates = buildCandidates(ctx)
         Log.i(TAG, "TTS init start, candidates=${candidates.map { it ?: "device-default" }}")
         connectNext(ctx, token)
@@ -344,16 +366,37 @@ object TtsSpeaker {
             }
         }
         koreanAvailable = usingKorean
+        // v1.6.0: 한국어 여성 아나운서 보이스 우선 선택.
+        val selectedVoice = selectKoreanVoice(engine)
+        if (selectedVoice != null) {
+            try {
+                val voiceResult = engine.setVoice(selectedVoice)
+                if (voiceResult == TextToSpeech.SUCCESS) {
+                    voiceName = selectedVoice.name
+                    Log.i(TAG, "voice selected: ${selectedVoice.name} (locale=${selectedVoice.locale?.toLanguageTag()})")
+                } else {
+                    voiceName = null
+                    Log.w(TAG, "setVoice failed code=$voiceResult (${selectedVoice.name})")
+                }
+            } catch (t: Throwable) {
+                voiceName = null
+                Log.w(TAG, "setVoice failed (${selectedVoice.name})", t)
+            }
+        } else {
+            voiceName = null
+            Log.i(TAG, "no Korean voice found; using default voice with female tone")
+        }
         languageTag = try {
             engine.language?.toLanguageTag()
         } catch (_: Throwable) {
-            null
+            selectedVoice?.locale?.toLanguageTag()
         }
+        // 성별 구분이 안 되는 기본 보이스여도 차분하고 또렷한 여성 아나운서 톤으로 들리게 한다.
         try {
-            engine.setSpeechRate(1.0f)
-            engine.setPitch(1.0f)
+            engine.setSpeechRate(FEMALE_SPEECH_RATE)
+            engine.setPitch(FEMALE_PITCH)
         } catch (_: Throwable) {
-            // 음성 속도 설정 실패는 치명적이지 않다.
+            // 음성 속도 · 피치 설정 실패는 치명적이지 않다.
         }
 
         val resolvedPackage = try {
@@ -397,7 +440,7 @@ object TtsSpeaker {
 
         state = InitState.READY
         lastError = null
-        Log.i(TAG, "TTS ready: engine=$engineLabel pkg=$enginePackage lang=$languageTag korean=$koreanAvailable")
+        Log.i(TAG, "TTS ready: engine=$engineLabel pkg=$enginePackage lang=$languageTag korean=$koreanAvailable voice=$voiceName")
         notifyReady(true)
 
         while (pending.isNotEmpty()) {
@@ -561,6 +604,46 @@ object TtsSpeaker {
 
     private fun describeEngine(engineName: String?): String =
         engineName ?: "기기 기본 엔진"
+
+    // ───────────────────────── 여성 아나운서 보이스 선택 (v1.6.0) ─────────────────────────
+
+    /**
+     * 한국어 보이스 중 여성 아나운서 톤에 가장 가까운 보이스를 고른다.
+     *
+     * 점수: 여성 키워드 +200 (남성만 있는 이름 -150), 고품질 +20, 온디바이스 +15,
+     * 네트워크 전용 -5, 미설치 -30, 저지연 +5. 한국어 보이스가 없으면 null.
+     */
+    private fun selectKoreanVoice(engine: TextToSpeech): Voice? {
+        val voices: Set<Voice> = try {
+            engine.voices ?: emptySet()
+        } catch (t: Throwable) {
+            Log.w(TAG, "query voices failed", t)
+            emptySet()
+        }
+        val korean = voices.filter { v ->
+            val locale = v.locale
+            locale != null && locale.language.equals("ko", ignoreCase = true)
+        }
+        if (korean.isEmpty()) return null
+        return korean.sortedByDescending { scoreVoice(it) }.firstOrNull()
+    }
+
+    private fun scoreVoice(v: Voice): Int {
+        val name = (v.name ?: "").lowercase(Locale.ROOT)
+        var score = 0
+        val hasFemale = FEMALE_VOICE_KEYWORDS.any { name.contains(it) }
+        val hasMaleOnly = !hasFemale && MALE_VOICE_KEYWORDS.any { name.contains(it) }
+        if (hasFemale) score += 200
+        if (hasMaleOnly) score -= 150
+        if (v.quality >= Voice.QUALITY_HIGH) score += 20
+        else if (v.quality <= Voice.QUALITY_LOW) score -= 10
+        if (v.isNetworkConnectionRequired) score -= 5 else score += 15
+        val features = v.features
+        if (features != null && features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) score -= 30
+        if (v.latency <= Voice.LATENCY_LOW) score += 5
+        else if (v.latency >= Voice.LATENCY_VERY_HIGH) score -= 5
+        return score
+    }
 
     private fun result(
         ok: Boolean,

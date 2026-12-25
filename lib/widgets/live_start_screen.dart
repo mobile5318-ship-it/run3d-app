@@ -4,50 +4,46 @@ import '../app_colors.dart';
 import '../models/run_data.dart';
 import '../services/gps_status.dart';
 import '../services/run_coach.dart';
-import '../services/tts_service.dart';
 import 'map_3d_view.dart';
 
-/// 앱 첫 진입 · 실시간 러닝 시작 화면 (나이키 런 스타일 · v1.5.0).
+/// 앱 첫 진입 · 실시간 러닝 시작 화면 (나이키 런 스타일 · v1.6.0 슬림 홈).
 ///
-/// - 상단에 현재 위치 지도(미리보기). 현재 위치 마커는 GPS 수신 전에는
-///   주황/회색, GPS가 잡히면 녹색으로 바뀐다. `"GPS 연결됨"` 같은 문구 카드는 없앴다.
-/// - 러닝 모드 두 가지를 버튼으로 선택: ① 목표 설정 모드(거리·시간) ② 목표 없이 바로 시작(자유 러닝)
-/// - 음성 안내는 항상 켜져 있다. (ON/OFF 토글 · 테스트 버튼 없음, TTS 상태 배지와 진단만 유지)
-/// - 큰 `START` 버튼 → 카운트다운으로 이어짐
+/// 초기 화면에는 **제목 + 좌측 상단 `≡` 메뉴 버튼 + 3D 지도(GPS 마커) +
+/// [목표 설정] / [자유 러닝] 선택 + [START / 바로 시작]** 만 남긴다.
+/// (목표 설정을 고른 경우에만 거리·시간 스테퍼가 나타난다.)
+///
+/// 음성 안내 상태 배지 · GPX 불러오기 · 헬스 커넥트 · 샘플 보기는 모두
+/// 좌측 상단 `≡` 햄버거 메뉴([onMenuTap]) 안으로 옮겼다.
 class LiveStartScreen extends StatelessWidget {
   final RunGoal goal;
 
   /// true: 목표 설정 모드, false: 자유 러닝(목표 없이 바로 시작).
   final bool goalMode;
   final GpsStatus gpsStatus;
-  final TtsStatus ttsStatus;
   final bool busy;
 
   /// 시작 화면 지도 (미리보기 모드). 테스트에서는 생략할 수 있다.
   final Widget? map;
 
+  /// 좌측 상단 `≡` 햄버거 메뉴 버튼. 보통 Scaffold Drawer 를 연다.
+  final VoidCallback onMenuTap;
+
   final ValueChanged<RunGoal> onGoalChanged;
   final ValueChanged<bool> onGoalModeChanged;
   final VoidCallback onGpsTap;
   final VoidCallback onStart;
-  final VoidCallback onPickGpx;
-  final VoidCallback onHealthConnect;
-  final VoidCallback onLoadSample;
 
   const LiveStartScreen({
     super.key,
     required this.goal,
     required this.goalMode,
     required this.gpsStatus,
-    required this.ttsStatus,
     required this.busy,
+    required this.onMenuTap,
     required this.onGoalChanged,
     required this.onGoalModeChanged,
     required this.onGpsTap,
     required this.onStart,
-    required this.onPickGpx,
-    required this.onHealthConnect,
-    required this.onLoadSample,
     this.map,
   });
 
@@ -69,33 +65,21 @@ class LiveStartScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildHeader(),
           const SizedBox(height: 12),
           _buildMapCard(),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
           _buildModeSection(),
-          const SizedBox(height: 10),
-          if (goalMode) _buildGoalSection() else _buildFreeRunInfo(),
-          const SizedBox(height: 10),
-          _buildVoiceCard(),
-          const SizedBox(height: 18),
+          if (goalMode) ...[
+            const SizedBox(height: 10),
+            _buildGoalSection(),
+          ],
+          const SizedBox(height: 20),
           _buildStartButton(),
-          const SizedBox(height: 10),
-          _buildSecondaryRow(),
-          const SizedBox(height: 8),
-          const Text(
-            '화면이 꺼져도 1km마다 음성으로 페이스를 알려 주고, 시작할 때 현재 날씨를 안내해요.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: AppColors.textMuted,
-              fontSize: 10.5,
-              height: 1.3,
-            ),
-          ),
         ],
       ),
     );
@@ -104,6 +88,28 @@ class LiveStartScreen extends StatelessWidget {
   Widget _buildHeader() {
     return Row(
       children: [
+        Semantics(
+          button: true,
+          label: '메뉴 열기',
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey('menu-button'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: onMenuTap,
+              child: const SizedBox(
+                width: 42,
+                height: 42,
+                child: Icon(
+                  Icons.menu_rounded,
+                  size: 26,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
         Container(
           width: 4,
           height: 22,
@@ -153,7 +159,7 @@ class LiveStartScreen extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
         child: SizedBox(
-          height: 232,
+          height: 250,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -377,115 +383,6 @@ class LiveStartScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildFreeRunInfo() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111923),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.cardBorder),
-      ),
-      child: const Row(
-        children: [
-          Icon(Icons.bolt_rounded, size: 18, color: AppColors.teal),
-          SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '목표 없이 바로 달려요. 1km마다 이번 구간 페이스를 음성으로 알려드려요.',
-              style: TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                height: 1.3,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVoiceCard() {
-    final ready = ttsStatus.ready;
-    final failed = !ready &&
-        ttsStatus.state != null &&
-        ttsStatus.state != 'NONE' &&
-        ttsStatus.state != 'INITIALIZING';
-    final badgeColor = failed
-        ? AppColors.heart
-        : ready
-            ? AppColors.teal
-            : AppColors.textSecondary;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111923),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.cardBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.record_voice_over_rounded,
-                  size: 18, color: AppColors.teal),
-              SizedBox(width: 8),
-              Text(
-                '음성 안내',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              Spacer(),
-              Text(
-                '항상 켜짐',
-                style: TextStyle(
-                  color: AppColors.teal,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  height: 1.0,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 3, left: 2),
-                child: Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: badgeColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  ttsStatus.badgeText,
-                  key: const ValueKey('tts-badge-text'),
-                  style: TextStyle(
-                    color: badgeColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildStartButton() {
     return Semantics(
       button: true,
@@ -552,39 +449,6 @@ class LiveStartScreen extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildSecondaryRow() {
-    return Row(
-      children: [
-        Expanded(
-          child: _SecondaryButton(
-            key: const ValueKey('open-gpx-button'),
-            icon: Icons.folder_open_rounded,
-            label: 'GPX 불러오기',
-            onTap: busy ? null : onPickGpx,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: _SecondaryButton(
-            key: const ValueKey('open-health-button'),
-            icon: Icons.health_and_safety_rounded,
-            label: '헬스 커넥트',
-            onTap: busy ? null : onHealthConnect,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: _SecondaryButton(
-            key: const ValueKey('open-sample-button'),
-            icon: Icons.directions_run_rounded,
-            label: '샘플 보기',
-            onTap: busy ? null : onLoadSample,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -867,69 +731,6 @@ class _DialButton extends StatelessWidget {
               icon,
               size: 21,
               color: enabled ? AppColors.teal : AppColors.textMuted,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SecondaryButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  const _SecondaryButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: label,
-      child: Material(
-        color: const Color(0xFF111923),
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: Container(
-            height: 46,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-            ),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 15,
-                    color:
-                        enabled ? AppColors.textSecondary : AppColors.textMuted,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color:
-                          enabled ? AppColors.textPrimary : AppColors.textMuted,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ),

@@ -4,7 +4,6 @@ import 'package:run3d/services/gps_status.dart';
 import 'package:run3d/services/run_coach.dart';
 import 'package:run3d/services/run_progress.dart';
 import 'package:run3d/services/start_countdown.dart';
-import 'package:run3d/services/tts_service.dart';
 import 'package:run3d/widgets/countdown_overlay.dart';
 import 'package:run3d/widgets/free_run_card.dart';
 import 'package:run3d/widgets/goal_progress_card.dart';
@@ -26,9 +25,7 @@ void _usePhoneSize(WidgetTester tester) {
 
 class _StartScreenHarness extends StatefulWidget {
   final GpsStatus gpsStatus;
-  final TtsStatus ttsStatus;
   final bool busy;
-  final bool initialGoalMode;
 
   const _StartScreenHarness({
     this.gpsStatus = const GpsStatus(
@@ -36,14 +33,7 @@ class _StartScreenHarness extends StatefulWidget {
       permissionGranted: true,
       accuracyMeters: 8,
     ),
-    this.ttsStatus = const TtsStatus(
-      ready: true,
-      korean: true,
-      state: 'READY',
-      engine: 'Samsung TTS',
-    ),
     this.busy = false,
-    this.initialGoalMode = true,
   });
 
   @override
@@ -52,11 +42,12 @@ class _StartScreenHarness extends StatefulWidget {
 
 class _StartScreenHarnessState extends State<_StartScreenHarness> {
   RunGoal goal = const RunGoal();
-  late bool goalMode = widget.initialGoalMode;
+  bool goalMode = true;
   int goalChanges = 0;
   int modeChanges = 0;
   int gpsTaps = 0;
   int starts = 0;
+  int menuTaps = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -65,9 +56,9 @@ class _StartScreenHarnessState extends State<_StartScreenHarness> {
         goal: goal,
         goalMode: goalMode,
         gpsStatus: widget.gpsStatus,
-        ttsStatus: widget.ttsStatus,
         busy: widget.busy,
         map: const _FakeMap(),
+        onMenuTap: () => setState(() => menuTaps++),
         onGoalChanged: (g) => setState(() {
           goalChanges++;
           goal = g;
@@ -78,9 +69,6 @@ class _StartScreenHarnessState extends State<_StartScreenHarness> {
         }),
         onGpsTap: () => setState(() => gpsTaps++),
         onStart: () => setState(() => starts++),
-        onPickGpx: () {},
-        onHealthConnect: () {},
-        onLoadSample: () {},
       ),
     );
   }
@@ -99,10 +87,22 @@ class _FakeMap extends StatelessWidget {
 }
 
 void main() {
-  group('시작 화면 v1.5.0 (지도 · 모드 선택 · 음성 항상 켜짐)', () {
-    testWidgets('지도 · 현재 위치 마커 · 두 가지 러닝 모드 · START 를 보여 준다', (tester) async {
+  group('슬림 홈 v1.6.0 (메뉴 버튼 · 지도 · 모드 선택 · START)', () {
+    testWidgets('제목 · ≡ 메뉴 · 지도 · 모드 선택 · START 만 남기고 음성/가져오기 버튼은 홈에서 뺐다',
+        (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(const _StartScreenHarness());
+
+      // 좌측 상단 ≡ 메뉴 버튼과 제목.
+      expect(find.byKey(const ValueKey('menu-button')), findsOneWidget);
+      expect(find.bySemanticsLabel('메뉴 열기'), findsOneWidget);
+      expect(find.text('Run3D'), findsOneWidget);
+
+      final harness = tester
+          .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
+      await tester.tap(find.byKey(const ValueKey('menu-button')));
+      await tester.pump();
+      expect(harness.menuTaps, 1);
 
       // 지도가 시작 화면에 표시되고, GPS가 잡히면 마커는 녹색(수신 완료) 상태다.
       expect(find.byKey(const ValueKey('setup-map')), findsOneWidget);
@@ -110,8 +110,6 @@ void main() {
         find.bySemanticsLabel('현재 위치 마커: GPS 수신 완료, 녹색'),
         findsOneWidget,
       );
-
-      // 기존 "GPS 연결됨" 텍스트 카드는 없앴다.
       expect(find.textContaining('GPS 연결됨'), findsNothing);
 
       // 러닝 모드 두 가지를 버튼으로 선택한다.
@@ -121,26 +119,26 @@ void main() {
       expect(find.byKey(const ValueKey('mode-goal')), findsOneWidget);
       expect(find.byKey(const ValueKey('mode-free')), findsOneWidget);
 
-      // 기본은 목표 설정 모드다.
+      // 기본은 목표 설정 모드라 거리·시간 스테퍼가 보인다.
       expect(find.text('목표 거리'), findsOneWidget);
       expect(find.text('목표 시간'), findsOneWidget);
       expect(find.text('5.0'), findsOneWidget);
       expect(find.text('30'), findsOneWidget);
       expect(find.text('목표 페이스 6:00 /km'), findsOneWidget);
 
-      // 음성 안내는 항상 켜져 있고, ON/OFF 토글과 테스트 버튼은 없다.
-      expect(find.text('항상 켜짐'), findsOneWidget);
-      expect(find.text('TTS 준비됨 · Samsung TTS · 한국어'), findsOneWidget);
-      expect(find.byKey(const ValueKey('voice-toggle')), findsNothing);
-      expect(find.byKey(const ValueKey('voice-test-button')), findsNothing);
-      expect(find.text('테스트'), findsNothing);
-      expect(find.text('음성 ON'), findsNothing);
-      expect(find.text('음성 OFF'), findsNothing);
-
+      // START 버튼.
       expect(find.text('START'), findsOneWidget);
-      expect(find.text('GPX 불러오기'), findsOneWidget);
-      expect(find.text('헬스 커넥트'), findsOneWidget);
-      expect(find.text('샘플 보기'), findsOneWidget);
+
+      // 기존 홈에 있던 음성 안내 배지 · GPX · 헬스 커넥트 · 샘플 버튼은 모두 ≡ 메뉴로 이동했다.
+      expect(find.byKey(const ValueKey('tts-badge-text')), findsNothing);
+      expect(find.byKey(const ValueKey('open-gpx-button')), findsNothing);
+      expect(find.byKey(const ValueKey('open-health-button')), findsNothing);
+      expect(find.byKey(const ValueKey('open-sample-button')), findsNothing);
+      expect(find.text('음성 안내'), findsNothing);
+      expect(find.text('항상 켜짐'), findsNothing);
+      expect(find.text('GPX 불러오기'), findsNothing);
+      expect(find.text('헬스 커넥트'), findsNothing);
+      expect(find.text('샘플 보기'), findsNothing);
     });
 
     testWidgets('GPS 수신 전에는 주황색 마커, 위치 권한이 없으면 회색 마커와 안내 칩을 보여 준다',
@@ -191,7 +189,7 @@ void main() {
       );
     });
 
-    testWidgets('자유 러닝 모드를 누르면 목표 입력이 사라지고 "바로 시작" 버튼으로 바뀐다', (tester) async {
+    testWidgets('자유 러닝 모드를 누르면 목표 스테퍼가 사라지고 "바로 시작" 버튼으로 바뀐다', (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(const _StartScreenHarness());
       final harness = tester
@@ -202,13 +200,10 @@ void main() {
       expect(harness.modeChanges, 1);
       expect(harness.goalMode, false);
 
-      // 목표 스테퍼는 사라지고 자유 러닝 안내가 보인다.
+      // 목표 스테퍼는 사라지고 START 버튼은 "바로 시작" 으로 바뀐다.
       expect(find.text('목표 거리'), findsNothing);
+      expect(find.text('목표 시간'), findsNothing);
       expect(find.byKey(const ValueKey('goal-km-plus')), findsNothing);
-      expect(
-        find.text('목표 없이 바로 달려요. 1km마다 이번 구간 페이스를 음성으로 알려드려요.'),
-        findsOneWidget,
-      );
       expect(find.text('바로 시작'), findsOneWidget);
       expect(find.text('START'), findsNothing);
 
@@ -265,27 +260,6 @@ void main() {
       await tester.pump();
       expect(busyHarness.starts, 1);
       expect(find.text('START'), findsNothing);
-    });
-
-    testWidgets('TTS 실패 배지와 자유 러닝 기본 모드를 상황에 맞게 보여 준다', (tester) async {
-      _usePhoneSize(tester);
-      await tester.pumpWidget(
-        const _StartScreenHarness(
-          initialGoalMode: false,
-          ttsStatus: TtsStatus(
-            ready: false,
-            korean: false,
-            state: 'FAILED',
-            lastError: '엔진 초기화 실패 (기기 기본 엔진, code=-1)',
-          ),
-        ),
-      );
-      expect(
-        find.text('TTS 초기화 실패 · 엔진 초기화 실패 (기기 기본 엔진, code=-1)'),
-        findsOneWidget,
-      );
-      expect(find.text('바로 시작'), findsOneWidget);
-      expect(find.text('목표 거리'), findsNothing);
     });
   });
 

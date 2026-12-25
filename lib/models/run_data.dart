@@ -255,6 +255,27 @@ class RunData {
     final s = secondsPerKm.round().clamp(0, 5999);
     return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
   }
+
+  /// 초/km → 나이키 런 클럽 스타일 `5'04"`. 값이 없으면 `--`.
+  static String formatPaceQuoted(double? secondsPerKm) {
+    if (secondsPerKm == null || !secondsPerKm.isFinite || secondsPerKm <= 0) {
+      return '--';
+    }
+    final s = secondsPerKm.round().clamp(0, 5999);
+    return "${s ~/ 60}'${(s % 60).toString().padLeft(2, '0')}\"";
+  }
+
+  /// 초 → `1:03:20` / `35:24` (1시간 미만은 분:초).
+  static String formatDurationClock(double seconds) {
+    final s = (seconds.isFinite && seconds > 0) ? seconds.round() : 0;
+    final h = s ~/ 3600;
+    final m = (s % 3600) ~/ 60;
+    final r = s % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${r.toString().padLeft(2, '0')}';
+    }
+    return '$m:${r.toString().padLeft(2, '0')}';
+  }
 }
 
 const double _earthRadiusMeters = 6371000.0;

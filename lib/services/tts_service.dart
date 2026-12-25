@@ -32,6 +32,9 @@ class TtsStatus {
   /// 미디어 최대 볼륨.
   final int? mediaVolumeMax;
 
+  /// 현재 선택된 TTS 보이스 이름. 예: `ko-kr-x-ism-local` (v1.6.0 여성 아나운서 보이스)
+  final String? voice;
+
   const TtsStatus({
     required this.ready,
     required this.korean,
@@ -42,6 +45,7 @@ class TtsStatus {
     this.lastError,
     this.mediaVolume,
     this.mediaVolumeMax,
+    this.voice,
   });
 
   static const TtsStatus unavailable = TtsStatus(
@@ -65,7 +69,15 @@ class TtsStatus {
       lastError: asString(raw['lastError']),
       mediaVolume: asInt(raw['mediaVolume']),
       mediaVolumeMax: asInt(raw['mediaVolumeMax']),
+      voice: asString(raw['voice']),
     );
+  }
+
+  /// 보이스 이름 표기. 없으면 `기본 보이스`.
+  String get voiceLabel {
+    final v = voice?.trim();
+    if (v == null || v.isEmpty) return '기본 보이스';
+    return v;
   }
 
   /// 화면 배지에 보여 줄 한 줄 설명.
