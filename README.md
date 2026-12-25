@@ -11,7 +11,7 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 3. **3D 위성 지도** — `webview_flutter` + MapLibre GL JS + Esri World Imagery 타일. 55° 틸트, 진행 방향에 맞춘 부드러운 회전·카메라 추적, 빛나는 네온 시안 경로선, 1 km·2 km·3 km… 원형 마커, 현재 위치 삼각형 화살표
 4. **듀얼 그래프** — 고도(파란 선 + 반투명 채움)와 페이스(청록 선), 현재 재생 지점 수직선 + 흰 점, 우측 상단 `현재시간 / 전체시간`
 5. **컨트롤 바** — 재생/일시정지, 배속 `1x / 2x / 4x / 8x`, `GPX 불러오기`, `헬스 커넥트`, `실시간 러닝`, `샘플`
-6. **실시간 러닝 화면** — 상단 `● LIVE · 실시간 러닝`, 6칸 HUD(실시간 거리 · 최근 15초 페이스 · 경과 시간 · 고도 · 케이던스 `--` · 심박 `--`), 하단 실시간 고도·페이스 그래프, `[시작]` `[일시정지]` `[완주·저장]` 컨트롤
+6. **실시간 러닝 화면** — 상단 `● LIVE · 실시간 러닝`, 6칸 HUD(실시간 거리 · 최근 15초 페이스 · 경과 시간 · 고도 · 케이던스 `--` · 심박 `--`), **목표 바**(목표 거리·시간 · 목표/음성 토글 · 테스트), 하단 실시간 고도·페이스 그래프, `[시작]` `[일시정지]` `[완주·저장]` 컨트롤
 
 > 배속 기준: `1x` = 실제 1초에 러닝 60초 재생 (약 30분 러닝이 1x에서 30초).
 
@@ -52,6 +52,13 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 - **`완주·저장`**을 누르면 방금 기록을 **GPX 1.1** 문자열로 만들어 앱 문서 폴더의 `runs/run_yyyyMMdd_HHmm.gpx`에 자동 저장하고, 즉시 그 기록으로 **3D 리플레이**로 전환합니다. 저장 완료 창이나 헤더의 공유 아이콘에서 **GPX 공유**(다른 앱으로 내보내기)를 할 수 있습니다.
 - 헤더의 **✕**로 실시간 러닝을 저장하지 않고 종료할 수도 있습니다.
 
+### 목표 코치 · 날씨 음성 안내 (v1.3.0)
+
+- 실시간 러닝 화면 HUD 아래 **목표 바**에서 **목표 거리(기본 5.0 km, ±0.5 km)**와 **목표 시간(기본 30분, ±1분)**을 시작 전에 조절할 수 있습니다. `목표` · `음성` 토글로 목표 코칭과 음성 안내를 각각 켜고 끌 수 있고, `테스트` 버튼으로 달리기 전 이어폰/스피커 소리를 미리 확인할 수 있습니다.
+- **1 km 지점을 지날 때마다** 음성으로 안내합니다: 이번 1 km 구간 페이스 + `남은 시간 ÷ 남은 거리`로 계산한 **앞으로 필요한 페이스**(예: "목표 시간 안에 완주하려면 남은 거리 4킬로미터를 킬로미터당 6분 페이스로 이어가세요"). 이미 목표 거리를 완주했거나 목표 시간을 초과한 경우에도 오류 없이 완주/격려 멘트로 바꿔 안내합니다.
+- **`시작`을 누르면** 현재 GPS 좌표로 무료 공개 API(Open-Meteo 예보 + 대기질, API 키 없음)를 조회해 현재 지역 기온 · 날씨 · 바람과 러닝 주의사항(폭염 · 한파 · 비 · 눈 · 천둥 · 안개 · 강풍 · 자외선 · 미세먼지 · 야간)을 음성으로 안내한 뒤 시작 멘트를 읽습니다. 네트워크가 느리거나 오프라인이면 짧은 타임아웃(3.5초) 뒤 기본 시작 멘트로 폴백해 달리기 시작을 막지 않습니다.
+- **음성 출력**은 `flutter_tts` 대신 Kotlin 네이티브 `TtsSpeaker`(`TextToSpeech` + `MethodChannel com.run3d.run3d/tts`)를 씁니다. applicationContext 기준 싱글턴이라 Activity 수명과 분리되고, `AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` · `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`로 음악을 잠시 줄이고 안내하며, 화면이 꺼져도 geolocator 포그라운드 위치 서비스와 함께 발화가 유지됩니다. 한국어(`ko-KR`) 음성을 우선하고 없으면 기기 기본 음성으로 대체하며, TTS 미설치/실패 시 크래시 없이 한국어 안내 메시지를 띄웁니다.
+
 ### 헬스 커넥트 연동 (v1.1.0)
 
 - Android의 **헬스 커넥트 > 내 건강 앱** 목록에 `Run3D`가 표시됩니다. 여기서 권한을 켜거나 끌 수 있습니다.
@@ -71,7 +78,7 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 
 - **인터넷 연결 필요**: 위성 지도 타일(Esri World Imagery)과 MapLibre GL JS(CDN)를 불러옵니다. 오프라인이면 지도 대신 안내 문구가 표시되고, GPX 파싱·그래프는 그대로 동작합니다.
 - **권한**: 인터넷 · 네트워크 상태 확인, 헬스 커넥트는 사용자가 `헬스 커넥트` 버튼으로 불러올 때만 읽기 권한(운동 세션 · GPS 경로 · 심박 · 속도 · 거리)을 요청합니다. 위치 권한(`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`)과 알림 권한(`POST_NOTIFICATIONS`)은 `실시간 러닝 > 시작`을 누를 때만 요청하며, 화면이 꺼져도 측정을 유지하는 포그라운드 위치 서비스(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `WAKE_LOCK`)를 사용합니다.
-- **개인정보**: GPX 파일·헬스 커넥트 기록·실시간 GPS 기록은 기기 밖으로 전송·저장되지 않으며, 저장한 GPX는 앱 문서 폴더의 `runs/`에만 남습니다. 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크로 앱의 권한 안내 화면이 열립니다.
+- **개인정보**: GPX 파일·헬스 커넥트 기록·실시간 GPS 기록은 기기 밖으로 전송·저장되지 않으며, 저장한 GPX는 앱 문서 폴더의 `runs/`에만 남습니다. 다만 실시간 러닝을 `시작`할 때 날씨 안내를 위해 현재 위도·경도만 Open-Meteo(`api.open-meteo.com`, `air-quality-api.open-meteo.com`)에 전송합니다. 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크로 앱의 권한 안내 화면이 열립니다.
 
 ## 기술 스택
 
@@ -82,6 +89,8 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 | GPX 파싱 | `xml` (GPX 1.0/1.1, TrackPointExtension) |
 | 파일 선택 | `file_picker` |
 | 실시간 GPS | `geolocator` (포그라운드 위치 서비스) · `permission_handler` · `share_plus` · `path_provider` |
+| 음성 안내 | Kotlin 네이티브 `TextToSpeech` + `MethodChannel com.run3d.run3d/tts` (화면 꺼짐 · 이어폰 대응) |
+| 날씨 | Open-Meteo 무료 공개 API (예보 + 대기질, 키 없음) · `dart:io HttpClient` |
 | 그래프 | Flutter `CustomPainter` (고도 채움 + 페이스 라인) |
 | 날짜 | `intl` |
 | Android | `minSdk 26` (Android 8.0), `compileSdk = flutter.compileSdkVersion` (36), Java 17 |
@@ -96,6 +105,7 @@ run3d/
 ├─ android/                          # 표준 Flutter Android 프로젝트 (INTERNET · 헬스 커넥트 · 위치/포그라운드 서비스 권한, minSdk 26)
 │  └─ app/src/main/kotlin/com/run3d/run3d/
 │     ├─ MainActivity.kt             # MethodChannel · 권한 요청 · 경로 동의 ActivityResult
+│     ├─ TtsSpeaker.kt               # 화면 꺼짐 대응 네이티브 TTS (ko-KR · 내비게이션 오디오 · 포커스 덕킹)
 │     └─ HealthConnectRepository.kt  # 헬스 커넥트 세션 · 경로 · 심박 · 속도 · 거리 읽기
 ├─ assets/
 │  ├─ map.html                       # MapLibre GL JS 3D 지도 + JS 브리지(setRoute/updateProgress/startLiveTrack/appendLivePoint)
@@ -110,14 +120,20 @@ run3d/
 │  ├─ services/health_run_mapper.dart       # 헬스 커넥트 기록 → RunData 변환
 │  ├─ services/live_location_service.dart   # geolocator 위치 스트림 · 포그라운드 알림 · 권한
 │  ├─ services/live_run_tracker.dart        # GPS 필터링 · 페이스 · km 마커 · GPX 1.1 생성
+│  ├─ services/run_coach.dart               # 목표 거리·시간 · 1km 구간/필요 페이스 음성 멘트 계산
+│  ├─ services/weather_service.dart         # Open-Meteo 날씨 조회 · 러닝 주의사항 멘트
+│  ├─ services/tts_service.dart             # 네이티브 TTS MethodChannel 래퍼
 │  └─ widgets/
 │     ├─ hud_card.dart               # 2×3 HUD 카드
+│     ├─ goal_bar.dart               # 목표 거리·시간 스테퍼 + 목표/음성/테스트 칩
 │     ├─ elevation_pace_chart.dart   # 고도·페이스 듀얼 그래프 (CustomPainter)
 │     ├─ health_session_sheet.dart   # 최근 30일 운동 세션 바텀시트
 │     └─ map_3d_view.dart            # WebView 지도 래퍼 (Flutter ↔ JS, 라이브 브리지)
 ├─ test/gpx_parser_test.dart         # 파서·표시 포맷 단위 테스트
 ├─ test/health_run_mapper_test.dart  # 헬스 커넥트 기록 → RunData 변환 단위 테스트
 ├─ test/live_run_tracker_test.dart   # GPS 필터링 · 페이스 · GPX 생성 단위 테스트
+├─ test/run_coach_test.dart          # 구간 페이스 · 남은 거리 필요 페이스 · 분기 멘트 테스트
+├─ test/weather_advisory_test.dart   # 날씨 파싱 · 러닝 주의사항 멘트 · 오프라인 폴백 테스트
 └─ pubspec.yaml
 ```
 

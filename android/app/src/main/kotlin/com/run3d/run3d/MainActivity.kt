@@ -25,6 +25,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         private const val CHANNEL = "com.run3d.run3d/health_connect"
+        private const val TTS_CHANNEL = "com.run3d.run3d/tts"
         private const val ACTION_SHOW_PERMISSIONS_RATIONALE =
             "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"
         private const val ACTION_VIEW_PERMISSION_USAGE =
@@ -38,6 +39,7 @@ class MainActivity : FlutterFragmentActivity() {
     private lateinit var permissionLauncher: ActivityResultLauncher<Set<String>>
     private lateinit var routeLauncher: ActivityResultLauncher<String>
     private var channel: MethodChannel? = null
+    private var ttsChannel: MethodChannel? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingRouteResult: MethodChannel.Result? = null
     private var pendingRationale = false
@@ -135,6 +137,32 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // 실시간 러닝 음성 안내(TTS): 화면이 꺼져도 발화하는 네이티브 TtsSpeaker 와 연결한다.
+        val voiceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL)
+        ttsChannel = voiceChannel
+        voiceChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "speak" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    val flush = call.argument<Boolean>("flush") ?: false
+                    result.success(TtsSpeaker.speak(applicationContext, text, flush))
+                }
+
+                "stop" -> {
+                    TtsSpeaker.stop()
+                    result.success(null)
+                }
+
+                "ensureReady" -> TtsSpeaker.ensureReady(applicationContext) {
+                    result.success(TtsSpeaker.status())
+                }
+
+                "status" -> result.success(TtsSpeaker.status())
+
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun requestPermissions(result: MethodChannel.Result) {
@@ -220,6 +248,9 @@ class MainActivity : FlutterFragmentActivity() {
         scope.cancel()
         channel?.setMethodCallHandler(null)
         channel = null
+        ttsChannel?.setMethodCallHandler(null)
+        ttsChannel = null
+        // TtsSpeaker 는 applicationContext 기반 싱글턴이라 Activity 가 사라져도 유지한다.
         super.onDestroy()
     }
 }

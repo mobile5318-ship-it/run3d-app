@@ -74,6 +74,10 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- Android 11+ 텍스트 음성 변환(TTS) 엔진 서비스 검색: 실시간 러닝 음성 안내 -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <!-- 헬스 커넥트 앱 설치 여부 확인 -->
         <package android:name="com.google.android.apps.healthdata" />
         <!-- 운동 기록을 남기는 자주 쓰는 앱들의 이름 표시용 -->

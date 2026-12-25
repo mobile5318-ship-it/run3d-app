@@ -17,7 +17,11 @@ import 'services/health_connect_service.dart';
 import 'services/health_run_mapper.dart';
 import 'services/live_location_service.dart';
 import 'services/live_run_tracker.dart';
+import 'services/run_coach.dart';
+import 'services/tts_service.dart';
+import 'services/weather_service.dart';
 import 'widgets/elevation_pace_chart.dart';
+import 'widgets/goal_bar.dart';
 import 'widgets/health_session_sheet.dart';
 import 'widgets/hud_card.dart';
 import 'widgets/map_3d_view.dart';
@@ -108,6 +112,18 @@ class _RunScreenState extends State<RunScreen> {
   String? _lastSavedGpxPath;
   bool _finishingLive = false;
 
+  // ── 목표 코칭 · 음성 안내 상태 ──
+  final TtsService _tts = TtsService();
+  final WeatherService _weather = WeatherService();
+  RunGoal _goal = const RunGoal();
+  bool _goalEnabled = true;
+  bool _voiceEnabled = true;
+  int _announcedKmCount = 0;
+  int _liveSessionId = 0;
+  Completer<Position>? _firstFixCompleter;
+  String? _lastAnnouncement;
+  bool _ttsWarned = false;
+
   @override
   void initState() {
     super.initState();
@@ -128,6 +144,7 @@ class _RunScreenState extends State<RunScreen> {
     _timer?.cancel();
     _liveTimer?.cancel();
     _gpsSubscription?.cancel();
+    unawaited(_tts.stop());
     _healthConnect.setMethodCallHandler(null);
     super.dispose();
   }
@@ -561,6 +578,11 @@ class _RunScreenState extends State<RunScreen> {
     _timer?.cancel();
     _dataBeforeLive = _data;
     final tracker = LiveRunTracker();
+    _announcedKmCount = 0;
+    _liveSessionId++;
+    _firstFixCompleter = null;
+    _lastAnnouncement = null;
+    unawaited(_tts.stop());
     setState(() {
       _playing = false;
       _livePhase = LivePhase.ready;
@@ -596,8 +618,13 @@ class _RunScreenState extends State<RunScreen> {
     }
 
     final now = DateTime.now();
-    if (_livePhase == LivePhase.ready) {
+    final freshStart = _livePhase == LivePhase.ready;
+    if (freshStart) {
       tracker.start(now);
+      _announcedKmCount = 0;
+      _lastAnnouncement = null;
+      _liveSessionId++;
+      _firstFixCompleter = Completer<Position>();
     } else {
       tracker.resume(now);
     }
@@ -605,6 +632,84 @@ class _RunScreenState extends State<RunScreen> {
     _startLiveTicker();
     if (!mounted) return;
     setState(() => _livePhase = LivePhase.running);
+    if (freshStart) {
+      final startGoal = (_voiceEnabled && _goalEnabled) ? _goal : null;
+      unawaited(_announceStart(_liveSessionId, startGoal, _voiceEnabled));
+    } else if (_voiceEnabled) {
+      unawaited(_speak('이어서 러닝을 시작합니다.'));
+    }
+  }
+
+  /// 달리기 시작 직후 첫 GPS 좌표를 기다려 현재 지역 날씨 + 주의사항 + 시작 멘트를 읽는다.
+  /// 네트워크·GPS 가 늦거나 실패하면 기본 시작 멘트만 읽고 달리기를 막지 않는다.
+  Future<void> _announceStart(int sessionId, RunGoal? goal, bool voice) async {
+    if (!voice) return;
+    WeatherReport? report;
+    try {
+      final position = await _waitForFirstFix();
+      if (position != null) {
+        report = await _weather.fetch(position.latitude, position.longitude);
+      }
+    } catch (_) {
+      report = null;
+    }
+    if (!mounted || sessionId != _liveSessionId || _livePhase != LivePhase.running) return;
+    if (!_voiceEnabled) return;
+    final start = RunCoach.buildStartMessage(goal: goal);
+    final text = report == null
+        ? start
+        : '${WeatherAdvisory.buildWeatherSpeech(report)} $start';
+    await _speak(text);
+  }
+
+  /// 시작 직후 첫 GPS 보정을 최대 4초 기다린다. 늦으면 최근 30분 이내 마지막 위치를 쓴다.
+  Future<Position?> _waitForFirstFix() async {
+    final completer = _firstFixCompleter;
+    if (completer == null) return null;
+    try {
+      return await completer.future.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null &&
+            DateTime.now().difference(last.timestamp) <= const Duration(minutes: 30)) {
+          return last;
+        }
+      } catch (_) {
+        // 마지막 위치를 가져올 수 없으면 날씨 없이 시작 멘트만 읽는다.
+      }
+      return null;
+    }
+  }
+
+  /// 음성 안내를 읽는다. 음성이 꺼져 있으면 아무것도 하지 않는다.
+  Future<void> _speak(String text, {bool flush = false}) async {
+    if (!_voiceEnabled || text.trim().isEmpty) return;
+    _lastAnnouncement = text;
+    if (mounted) setState(() {});
+    final ok = await _tts.speak(text, flush: flush);
+    if (!ok && mounted && !_ttsWarned) {
+      _ttsWarned = true;
+      _showMessage('음성 안내를 재생하지 못했어요. 기기의 텍스트 음성 변환 설정을 확인해 주세요.');
+    }
+  }
+
+  /// 음성 테스트 버튼: TTS 엔진 상태를 확인하고 시작 멘트를 미리 읽어 준다.
+  Future<void> _testVoice() async {
+    final status = await _tts.ensureReady();
+    if (!mounted) return;
+    if (!status.ready) {
+      _showMessage(
+        '이 기기에서 음성 안내를 사용할 수 없어요. 설정 > 언어 및 입력 > 텍스트 음성 변환에서 음성 엔진과 한국어 음성을 설치해 주세요.',
+      );
+      return;
+    }
+    final goal = _goalEnabled ? _goal : null;
+    final text = '음성 안내 테스트입니다. ${RunCoach.buildStartMessage(goal: goal)}';
+    final ok = await _tts.speak(text, flush: true);
+    if (!ok && mounted) {
+      _showMessage('음성 테스트를 재생하지 못했어요.');
+    }
   }
 
   Future<void> _handleLocationStatus(LiveLocationStatus status) async {
@@ -703,6 +808,10 @@ class _RunScreenState extends State<RunScreen> {
 
     final point = tracker.lastPoint;
     if (point == null) return;
+    final completer = _firstFixCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(position);
+    }
     if (mounted) setState(() {});
     _mapKey.currentState?.appendLivePoint(
       lat: point.lat,
@@ -710,6 +819,29 @@ class _RunScreenState extends State<RunScreen> {
       bearing: tracker.currentBearing,
       kmMarkers: tracker.kmMarkers,
     );
+    _announceKmIfCrossed(tracker);
+  }
+
+  /// 새 1km 마커를 지났으면 구간 페이스 · 남은 목표 페이스 안내를 음성으로 읽는다.
+  void _announceKmIfCrossed(LiveRunTracker tracker) {
+    final markers = tracker.kmMarkers;
+    if (markers.length <= _announcedKmCount) return;
+    _announcedKmCount = markers.length;
+    if (!_voiceEnabled) return;
+
+    final marker = markers.last;
+    final previous = markers.length >= 2 ? markers[markers.length - 2] : null;
+    final elapsedAtKm = tracker.elapsed[marker.index];
+    final previousElapsed = previous == null ? 0.0 : tracker.elapsed[previous.index];
+    final split = elapsedAtKm - previousElapsed;
+    final feedback = RunCoach.buildKmFeedback(
+      km: marker.km,
+      splitSeconds: split,
+      elapsedSeconds: elapsedAtKm,
+      totalDistanceMeters: tracker.totalDistance,
+      goal: _goalEnabled ? _goal : null,
+    );
+    unawaited(_speak(feedback.speech));
   }
 
   void _startLiveTicker() {
@@ -728,6 +860,7 @@ class _RunScreenState extends State<RunScreen> {
     _gpsSubscription = null;
     _liveTimer?.cancel();
     _liveTimer = null;
+    unawaited(_tts.stop());
     if (!mounted) return;
     setState(() => _livePhase = LivePhase.paused);
   }
@@ -762,6 +895,8 @@ class _RunScreenState extends State<RunScreen> {
       final runData = tracker.buildRunData();
       _mapKey.currentState?.endLiveTrack();
       if (!mounted) return;
+      _liveSessionId++;
+      _firstFixCompleter = null;
       setState(() {
         _lastSavedGpxPath = file.path;
         _livePhase = LivePhase.inactive;
@@ -772,6 +907,14 @@ class _RunScreenState extends State<RunScreen> {
       // 즉시 방금 기록으로 리플레이 모드 전환 + 재생 시작.
       _setData(runData);
       _togglePlay();
+      if (_voiceEnabled) {
+        final finishMessage = RunCoach.buildFinishMessage(
+          totalDistanceMeters: runData.totalDistance,
+          elapsedSeconds: runData.totalElapsed,
+          goal: _goalEnabled ? _goal : null,
+        );
+        unawaited(_speak(finishMessage));
+      }
       await _showSavedDialog(file.path, runData);
     } on FileSystemException {
       _showMessage('GPX 파일을 저장하지 못했어요.');
@@ -915,6 +1058,9 @@ class _RunScreenState extends State<RunScreen> {
     _gpsSubscription = null;
     _liveTimer?.cancel();
     _liveTimer = null;
+    _liveSessionId++;
+    _firstFixCompleter = null;
+    unawaited(_tts.stop());
     _mapKey.currentState?.endLiveTrack();
     if (!mounted) return;
     setState(() {
@@ -948,9 +1094,11 @@ class _RunScreenState extends State<RunScreen> {
             children: [
               isLive ? _buildLiveHeader(tracker) : _buildHeader(data),
               const SizedBox(height: 8),
-              if (isLive)
-                _buildLiveHud(tracker)
-              else
+              if (isLive) ...[
+                _buildLiveHud(tracker),
+                const SizedBox(height: 8),
+                _buildGoalBar(),
+              ] else
                 HudCard(
                   distance: data == null
                       ? '0.00'
@@ -994,6 +1142,26 @@ class _RunScreenState extends State<RunScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildGoalBar() {
+    final summary = _lastAnnouncement == null
+        ? '목표 페이스 ${RunData.formatPace(_goal.targetPaceSecondsPerKm)}/km'
+        : '최근 안내: $_lastAnnouncement';
+    return GoalBar(
+      goal: _goal,
+      goalEnabled: _goalEnabled,
+      voiceEnabled: _voiceEnabled,
+      editable: _livePhase == LivePhase.ready,
+      statusText: summary,
+      onGoalChanged: (goal) => setState(() => _goal = goal),
+      onGoalEnabledChanged: (enabled) => setState(() => _goalEnabled = enabled),
+      onVoiceEnabledChanged: (enabled) {
+        setState(() => _voiceEnabled = enabled);
+        if (!enabled) unawaited(_tts.stop());
+      },
+      onTestVoice: _testVoice,
     );
   }
 
