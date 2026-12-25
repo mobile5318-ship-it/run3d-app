@@ -78,8 +78,10 @@ class LiveLocationService {
 
   /// 실시간 위치 스트림.
   ///
-  /// `bestForNavigation` 정확도, 4m 이동마다 갱신, 포그라운드 알림을 켜서
+  /// `bestForNavigation` 정확도, 2m 이동마다 갱신, 포그라운드 알림을 켜서
   /// 화면이 꺼져도 측정이 유지되도록 한다.
+  /// (v1.5.0: 자동 일시정지/재개가 3초 안에 감지되도록 4m → 2m 로 줄였다.
+  ///  걷는 속도에서도 측정 간격이 3초를 넘지 않게 하기 위함이다.)
   ///
   /// `foregroundNotificationConfig` 를 넘기면 geolocator 플러그인이
   /// 포그라운드 위치 서비스(`FOREGROUND_SERVICE_LOCATION`)를 시작하고
@@ -89,7 +91,7 @@ class LiveLocationService {
     return Geolocator.getPositionStream(
       locationSettings: AndroidSettings(
         accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 4,
+        distanceFilter: 2,
         intervalDuration: const Duration(seconds: 1),
         foregroundNotificationConfig: foregroundConfig,
       ),

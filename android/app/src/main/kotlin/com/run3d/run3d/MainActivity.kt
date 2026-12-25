@@ -54,7 +54,16 @@ class MainActivity : FlutterFragmentActivity() {
         ) { granted ->
             val result = pendingPermissionResult
             pendingPermissionResult = null
-            result?.success(granted.containsAll(HealthConnectRepository.requiredPermissions))
+            // 결과 대화상자의 반환값만 믿지 않고 실제 허용 상태를 다시 확인한다.
+            // (Android 14+ 시스템 권한 화면은 이번에 새로 허용된 값만 돌려줄 수 있다.)
+            scope.launch {
+                val current = try {
+                    repository.grantedPermissions()
+                } catch (_: Exception) {
+                    granted
+                }
+                result?.success(HealthConnectRepository.hasRequiredPermissions(current))
+            }
         }
 
         routeLauncher = registerForActivityResult(ExerciseRouteRequestContract()) { route ->
@@ -77,6 +86,30 @@ class MainActivity : FlutterFragmentActivity() {
                     val pending = pendingRationale
                     pendingRationale = false
                     result.success(pending)
+                }
+
+                // 이미 허용한 권한을 매번 다시 요청하지 않도록, 현재 허용 상태를 먼저 돌려준다.
+                "checkPermissions" -> {
+                    scope.launch {
+                        try {
+                            val granted = repository.grantedPermissions()
+                            result.success(
+                                mapOf(
+                                    "granted" to granted.toList(),
+                                    "missingRequired" to
+                                        (HealthConnectRepository.requiredPermissions - granted).toList(),
+                                    "missingRequestable" to
+                                        (HealthConnectRepository.requestablePermissions - granted).toList(),
+                                )
+                            )
+                        } catch (e: Exception) {
+                            result.error(
+                                "HEALTH_CONNECT_ERROR",
+                                e.message ?: "헬스 커넥트 권한 상태를 확인하지 못했습니다.",
+                                null,
+                            )
+                        }
+                    }
                 }
 
                 "requestPermissions" -> requestPermissions(result)
@@ -177,12 +210,17 @@ class MainActivity : FlutterFragmentActivity() {
         scope.launch {
             try {
                 val granted = repository.grantedPermissions()
-                if (granted.containsAll(HealthConnectRepository.requiredPermissions)) {
+                // 핵심 권한이 이미 허용되어 있으면 선택 권한이 빠져 있어도 다시 묻지 않는다.
+                if (HealthConnectRepository.hasRequiredPermissions(granted)) {
+                    result.success(true)
+                    return@launch
+                }
+                val missing = HealthConnectRepository.requestablePermissions - granted
+                if (missing.isEmpty()) {
                     result.success(true)
                     return@launch
                 }
                 pendingPermissionResult = result
-                val missing = HealthConnectRepository.requiredPermissions - granted
                 permissionLauncher.launch(missing)
             } catch (e: Exception) {
                 result.error(

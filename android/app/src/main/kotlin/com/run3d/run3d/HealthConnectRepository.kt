@@ -38,15 +38,35 @@ class HealthConnectRepository(private val context: Context) {
         const val PERMISSION_READ_EXERCISE_ROUTES = "android.permission.health.READ_EXERCISE_ROUTES"
 
         /**
-         * PermissionController로 요청할 읽기 권한 집합.
-         * READ_EXERCISE_ROUTES는 앱이 직접 요청해도 무시되므로 여기 넣지 않는다.
+         * 운동 세션 목록을 읽는 데 반드시 필요한 핵심 권한.
+         * 이 권한 하나만 있으면 세션 목록·GPS 경로 동의를 받을 수 있다.
          */
         val requiredPermissions: Set<String> = setOf(
             HealthPermission.getReadPermission(ExerciseSessionRecord::class),
+        )
+
+        /**
+         * 거리 · 심박 · 속도까지 보여 주는 선택 권한.
+         * 처음 한 번만 함께 요청하고, 핵심 권한이 이미 허용되어 있으면 다시 묻지 않는다.
+         * (기기/헬스 커넥트 버전에 따라 일부가 허용되지 않아도 목록 조회는 계속 동작해야 한다.)
+         */
+        val optionalPermissions: Set<String> = setOf(
             HealthPermission.getReadPermission(HeartRateRecord::class),
             HealthPermission.getReadPermission(SpeedRecord::class),
             HealthPermission.getReadPermission(DistanceRecord::class),
         )
+
+        /**
+         * PermissionController 로 요청할 수 있는 권한 전체(핵심 + 선택).
+         * READ_EXERCISE_ROUTES 는 이 요청 화면에서 허용할 수 없고
+         * 세션별 동의(ExerciseRouteRequestContract)나 기기 설정에서만 허용되므로 여기 넣지 않는다.
+         * (필수 집합에 넣으면 getGrantedPermissions() 에 절대 나타나지 않아 매번 다시 묻게 된다.)
+         */
+        val requestablePermissions: Set<String> = requiredPermissions + optionalPermissions
+
+        /** 핵심 권한이 모두 허용되었는지. */
+        fun hasRequiredPermissions(granted: Set<String>): Boolean =
+            granted.containsAll(requiredPermissions)
 
         /** 헬스 커넥트 SDK 사용 가능 여부: available / update_required / unavailable. */
         fun availability(context: Context): String {

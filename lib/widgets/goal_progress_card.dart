@@ -7,20 +7,18 @@ import '../services/run_progress.dart';
 ///
 /// - 목표 거리 대비 진행 막대 · 남은 거리/시간 · 평균 페이스 비교
 /// - 1km 구간 기록 칩 (최근 4개)
-/// - 음성 안내 on/off 토글 · 최근 안내 문구
+/// - 최근 안내 문구
+///
+/// (v1.5.0: 음성 안내는 항상 켜져 있으므로 음성 ON/OFF 토글을 없앴다.)
 class GoalProgressCard extends StatelessWidget {
   final GoalProgress progress;
   final List<KmSplit> splits;
-  final bool voiceEnabled;
-  final ValueChanged<bool> onVoiceEnabledChanged;
   final String? lastAnnouncement;
 
   const GoalProgressCard({
     super.key,
     required this.progress,
     required this.splits,
-    required this.voiceEnabled,
-    required this.onVoiceEnabledChanged,
     this.lastAnnouncement,
   });
 
@@ -70,11 +68,6 @@ class GoalProgressCard extends StatelessWidget {
                     height: 1.1,
                   ),
                 ),
-              ),
-              _VoiceChip(
-                key: const ValueKey('live-voice-toggle'),
-                voiceEnabled: voiceEnabled,
-                onTap: () => onVoiceEnabledChanged(!voiceEnabled),
               ),
             ],
           ),
@@ -194,59 +187,6 @@ class GoalProgressCard extends StatelessWidget {
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-class _VoiceChip extends StatelessWidget {
-  final bool voiceEnabled;
-  final VoidCallback onTap;
-
-  const _VoiceChip({
-    super.key,
-    required this.voiceEnabled,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      selected: voiceEnabled,
-      label: voiceEnabled ? '음성 안내 끄기' : '음성 안내 켜기',
-      child: Material(
-        color: voiceEnabled
-            ? AppColors.teal.withValues(alpha: 0.22)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Container(
-            height: 26,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: voiceEnabled
-                    ? AppColors.teal
-                    : Colors.white.withValues(alpha: 0.14),
-              ),
-            ),
-            child: Text(
-              voiceEnabled ? '음성 ON' : '음성 OFF',
-              style: TextStyle(
-                color:
-                    voiceEnabled ? AppColors.tealBright : AppColors.textMuted,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-                height: 1.0,
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }

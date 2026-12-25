@@ -35,6 +35,21 @@ class LiveSample {
   });
 }
 
+/// 일시정지 상태.
+///
+/// - [manual]: 사용자가 일시정지 버튼을 직접 눌러 멈춤. 다시 움직여도 자동으로 재개하지 않는다.
+/// - [auto]: 3초 이상 멈춰 있어 자동으로 일시정지됨. 다시 움직이면 자동으로 이어서 달린다.
+enum LivePauseMode {
+  /// 달리는 중 (일시정지 아님).
+  none,
+
+  /// 사용자가 직접 일시정지 버튼을 눌러 멈춤 — 자동으로 다시 시작하지 않는다.
+  manual,
+
+  /// 3초 이상 멈춰 있어 자동으로 일시정지됨 — 다시 움직이면 자동으로 이어서 달린다.
+  auto,
+}
+
 /// 측정값을 받아들이지 않은 이유.
 enum LiveRejectReason {
   /// 위도·경도가 유효 범위를 벗어남.
@@ -96,6 +111,8 @@ class LivePointResult {
 /// - 직전 승인 지점에서 초속 12m를 넘는 비정상 점프(스파이크)를 버린다.
 /// - 승인된 지점마다 누적 거리 · 경과 시간(일시정지 제외) · 방위 ·
 ///   최근 15초 페이스 · 1km 마커를 계산한다.
+/// - 3초 이상 멈춰 있으면 자동 일시정지(auto)하고, 다시 움직이면 자동으로 이어서 달린다.
+///   사용자가 직접 누른 일시정지(manual)는 자동으로 재개하지 않는다.
 /// - 기록을 GPX 1.1 문자열로 내보낸다.
 class LiveRunTracker {
   /// 허용하는 최대 GPS 정확도(미터). 이 값보다 크면 버린다.
@@ -111,6 +128,17 @@ class LiveRunTracker {
   static const double _maxPaceSecondsPerKm = 1800.0;
   static const double _bearingMinMoveMeters = 0.75;
 
+  /// 자동 일시정지: 이 속도(m/s)보다 느린 상태가 [autoPauseDelay] 이상 이어지면 멈춘 것으로 본다.
+  static const double autoPauseSpeedThresholdMps = 0.8;
+
+  /// 자동 일시정지까지 기다리는 시간. (나이키 런과 같은 3초)
+  static const Duration autoPauseDelay = Duration(seconds: 3);
+
+  /// 자동 재개: 정지 지점에서 이만큼(m) 이상 떨어지고 [autoResumeSpeedThresholdMps] 이상으로
+  /// 움직이면 GPS 지터와 구분해 다시 달리는 것으로 본다.
+  static const double autoResumeMinDistanceMeters = 4.0;
+  static const double autoResumeSpeedThresholdMps = 0.8;
+
   final List<RunPoint> _points = <RunPoint>[];
   final List<double> _distances = <double>[];
   final List<double> _elapsed = <double>[];
@@ -125,6 +153,21 @@ class LiveRunTracker {
   int _nextKm = 1;
   int _paceWindowStart = 0;
 
+  /// 일시정지 상태 (none / manual / auto).
+  LivePauseMode _pauseMode = LivePauseMode.none;
+
+  /// 마지막으로 '움직였다'고 판단한 측정 시각. 이 시각에서 [autoPauseDelay]가 지나면 자동 일시정지.
+  DateTime? _lastMovementAt;
+
+  /// 마지막으로 처리한(승인 여부와 무관한) 유효 측정 시각. 자동 일시정지 중 재개 판정에 쓴다.
+  DateTime? _lastSampleAt;
+
+  /// 자동 일시정지가 시작된 시각.
+  DateTime? _autoPausedAt;
+
+  /// 연속으로 '움직임'으로 판정된 측정값 수. 한 번의 GPS 지터로 멈춤 시계가 리셋되지 않게 한다.
+  int _movingStreak = 0;
+
   /// 버린 측정값 개수 (디버그·테스트 확인용).
   int rejectedPoorAccuracy = 0;
   int rejectedSpikes = 0;
@@ -133,6 +176,18 @@ class LiveRunTracker {
   bool get isStarted => _startTime != null;
 
   bool get isPaused => _startTime != null && _activeSince == null;
+
+  /// 일시정지 상태 (none · manual · auto).
+  LivePauseMode get pauseMode => _pauseMode;
+
+  /// 3초 이상 멈춰 자동으로 일시정지된 상태.
+  bool get isAutoPaused => _pauseMode == LivePauseMode.auto;
+
+  /// 사용자가 직접 버튼을 눌러 일시정지한 상태. 자동으로 재개되지 않는다.
+  bool get isManualPaused => _pauseMode == LivePauseMode.manual;
+
+  /// 자동 일시정지가 시작된 시각. 아직 자동 일시정지가 아니면 null.
+  DateTime? get autoPausedAt => _autoPausedAt;
 
   bool get isEmpty => _points.isEmpty;
 
@@ -177,29 +232,72 @@ class LiveRunTracker {
     _lastBearing = 0;
     _nextKm = 1;
     _paceWindowStart = 0;
+    _pauseMode = LivePauseMode.none;
+    _lastMovementAt = null;
+    _lastSampleAt = null;
+    _autoPausedAt = null;
+    _movingStreak = 0;
     rejectedPoorAccuracy = 0;
     rejectedSpikes = 0;
     rejectedDuplicates = 0;
   }
 
-  /// 일시정지: 지금까지의 진행 시간을 누적하고 경과 시간을 멈춘다.
+  /// 사용자가 직접 누른 일시정지: 지금까지의 진행 시간을 누적하고 경과 시간을 멈춘다.
+  /// 이 상태에서는 다시 움직여도 자동으로 재개하지 않는다.
   void pause(DateTime now) {
+    if (_startTime == null) return;
+    if (_pauseMode != LivePauseMode.none) return;
     final activeSince = _activeSince;
-    if (activeSince == null) return;
-    if (now.isAfter(activeSince)) {
+    if (activeSince != null && now.isAfter(activeSince)) {
       _accumulated += now.difference(activeSince);
     }
     _activeSince = null;
+    _pauseMode = LivePauseMode.manual;
   }
 
   /// 일시정지에서 다시 시작한다. (경과 시간이 끊긴 시간을 건너뛴다)
+  /// 수동 · 자동 일시정지 모두 이 호출로 이어서 달린다.
   void resume(DateTime now) {
-    if (_activeSince != null) return;
+    if (_pauseMode == LivePauseMode.none && _activeSince != null) return;
     if (_startTime == null) {
       start(now);
       return;
     }
+    _pauseMode = LivePauseMode.none;
+    _autoPausedAt = null;
     _activeSince = now;
+    _lastMovementAt = now;
+    _lastSampleAt = now;
+    _movingStreak = 0;
+  }
+
+  /// [now] 기준으로 3초 이상 멈춰 있었으면 자동 일시정지한다.
+  ///
+  /// GPS는 멈추면 새 측정값이 오지 않을 수 있어, 화면의 주기 타이머가 이 메서드를 불러
+  /// 시간 경과만으로 자동 일시정지를 감지한다. 자동 일시정지하면 true.
+  /// 수동 일시정지 중이거나 아직 측정값이 없으면 아무것도 하지 않는다.
+  bool checkAutoPause(DateTime now) {
+    if (_startTime == null || _pauseMode != LivePauseMode.none) return false;
+    final lastMovement = _lastMovementAt;
+    if (lastMovement == null) return false;
+    final pauseAt = lastMovement.add(autoPauseDelay);
+    if (now.isBefore(pauseAt)) return false;
+    _enterAutoPause(pauseAt);
+    return true;
+  }
+
+  /// 자동 일시정지: [at] 시점까지의 진행 시간만 누적하고 경과 시간을 멈춘다.
+  void _enterAutoPause(DateTime at) {
+    final activeSince = _activeSince;
+    if (activeSince == null) return;
+    var pauseAt = at;
+    if (pauseAt.isBefore(activeSince)) pauseAt = activeSince;
+    if (pauseAt.isAfter(activeSince)) {
+      _accumulated += pauseAt.difference(activeSince);
+    }
+    _activeSince = null;
+    _pauseMode = LivePauseMode.auto;
+    _autoPausedAt = pauseAt;
   }
 
   /// [now] 시점의 경과 시간(초). 일시정지한 시간은 제외한다.
@@ -228,7 +326,8 @@ class LiveRunTracker {
     if (_startTime == null) {
       start(sample.time);
     }
-    if (_activeSince == null) {
+    // 사용자가 직접 누른 일시정지는 다시 움직여도 자동으로 재개하지 않는다.
+    if (_pauseMode == LivePauseMode.manual) {
       return const LivePointResult.rejected(LiveRejectReason.paused);
     }
 
@@ -257,6 +356,9 @@ class LiveRunTracker {
       _elapsed.add(elapsedAt(timestamp));
       _bearings.add(_lastBearing);
       _paces.add(null);
+      _lastMovementAt = timestamp;
+      _lastSampleAt = timestamp;
+      _movingStreak = 0;
       return const LivePointResult.accepted(distanceMeters: 0);
     }
 
@@ -270,6 +372,30 @@ class LiveRunTracker {
     final d = haversineMeters(last.lat, last.lon, sample.lat, sample.lon);
     final speed = d / dt;
 
+    // 자동 일시정지 중: 정지 지점에서 충분히 멀어지고 의미 있는 속도로 움직이면 자동 재개한다.
+    var resumedFromAutoPause = false;
+    if (_pauseMode == LivePauseMode.auto) {
+      final previous = _lastSampleAt ?? last.time!;
+      final resumeDtMs = timestamp.difference(previous).inMilliseconds;
+      if (resumeDtMs <= 0) {
+        rejectedDuplicates++;
+        return const LivePointResult.rejected(LiveRejectReason.duplicateTime);
+      }
+      final resumeSpeed = d / (resumeDtMs / 1000.0);
+      _lastSampleAt = timestamp;
+      // GPS 지터(1~3m 흔들림)와 구분하기 위해 정지 지점에서 4m 이상 + 초속 0.8m 이상일 때만 재개.
+      if (d < autoResumeMinDistanceMeters ||
+          resumeSpeed < autoResumeSpeedThresholdMps) {
+        return const LivePointResult.rejected(LiveRejectReason.paused);
+      }
+      _pauseMode = LivePauseMode.none;
+      _autoPausedAt = null;
+      _activeSince = timestamp;
+      _lastMovementAt = timestamp;
+      _movingStreak = 2;
+      resumedFromAutoPause = true;
+    }
+
     if (speed > maxSpeedMetersPerSecond) {
       rejectedSpikes++;
       return LivePointResult.rejected(
@@ -277,6 +403,24 @@ class LiveRunTracker {
         distanceMeters: d,
         speedMps: speed,
       );
+    }
+
+    if (!resumedFromAutoPause) {
+      _lastSampleAt = timestamp;
+      final moving = _isMovingSample(sample.speed, speed);
+      if (moving) {
+        _movingStreak++;
+        // 한 번의 GPS 지터로 멈춤 시계가 리셋되지 않도록 연속 두 측정값이 움직일 때만 갱신한다.
+        if (_movingStreak >= 2) _lastMovementAt = timestamp;
+      } else {
+        _movingStreak = 0;
+        if (_lastMovementAt != null &&
+            timestamp.difference(_lastMovementAt!) >= autoPauseDelay) {
+          // 멈춘 지점에서 3초가 지나면 그 시점으로 자동 일시정지한다. (정지 중 지터 값은 기록하지 않는다)
+          _enterAutoPause(_lastMovementAt!.add(autoPauseDelay));
+          return const LivePointResult.rejected(LiveRejectReason.paused);
+        }
+      }
     }
 
     // 진행 방위: 충분히 움직였으면 두 점 사이 방위, 아니면 기기 방향 또는 직전 방위.
@@ -422,5 +566,17 @@ class LiveRunTracker {
     if (heading == null || !heading.isFinite) return null;
     if (heading < 0 || heading >= 360) return null;
     return heading;
+  }
+
+  /// 측정값이 '움직임'인지: 직전 승인 지점에서 계산한 이동 속도 또는 기기가 알려 준 속도가
+  /// 임계값([autoPauseSpeedThresholdMps]) 이상이면 움직이는 것으로 본다.
+  static bool _isMovingSample(double? deviceSpeed, double displacementSpeed) {
+    if (displacementSpeed >= autoPauseSpeedThresholdMps) return true;
+    if (deviceSpeed != null &&
+        deviceSpeed.isFinite &&
+        deviceSpeed >= autoPauseSpeedThresholdMps) {
+      return true;
+    }
+    return false;
   }
 }

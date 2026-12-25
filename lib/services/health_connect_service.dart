@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../models/health_session.dart';
+import 'health_permission_policy.dart';
 
 /// 헬스 커넥트를 쓸 수 있는지.
 enum HealthConnectAvailability {
@@ -22,6 +23,40 @@ class HealthConnectException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 헬스 커넥트 권한 상태.
+///
+/// 네이티브 `checkPermissions` 가 돌려준 현재 허용된 권한 목록을 담는다.
+/// 핵심 권한([HealthPermissionPolicy.required])이 이미 허용되어 있으면
+/// 앱 안의 권한 안내와 시스템 권한 화면을 다시 띄우지 않는다.
+class HealthPermissionStatus {
+  final Set<String> granted;
+
+  const HealthPermissionStatus({required this.granted});
+
+  /// 아직 허용되지 않은 핵심 권한이 있는지 (= 권한 요청이 필요한지).
+  bool get needsRequest => HealthPermissionPolicy.needsRequest(granted);
+
+  /// 핵심 권한이 모두 허용되었는지.
+  bool get hasRequired => HealthPermissionPolicy.hasRequired(granted);
+
+  /// 아직 허용되지 않은 요청 가능 권한(핵심 + 선택).
+  Set<String> get missingRequestable =>
+      HealthPermissionPolicy.missingRequestable(granted);
+
+  /// 네이티브 map 에서 파싱. 알 수 없으면 빈 목록(요청 필요)으로 본다.
+  factory HealthPermissionStatus.fromPlatform(Object? raw) {
+    if (raw is Map) {
+      final list = raw['granted'];
+      if (list is List) {
+        return HealthPermissionStatus(
+          granted: list.whereType<String>().toSet(),
+        );
+      }
+    }
+    return const HealthPermissionStatus(granted: <String>{});
+  }
 }
 
 /// Android 네이티브(`com.run3d.run3d/health_connect` 채널)와 통신하는 헬스 커넥트 서비스.
@@ -56,7 +91,22 @@ class HealthConnectService {
     }
   }
 
-  /// 읽기 권한(운동 세션·심박·속도·거리)을 요청하고, 모두 허용되었는지 돌려준다.
+  /// 현재 허용된 헬스 커넥트 권한을 확인한다. (시스템 권한 화면을 띄우지 않음)
+  ///
+  /// 이미 허용한 권한을 매번 다시 요청하지 않도록 먼저 이 메서드로 확인한다.
+  Future<HealthPermissionStatus> checkPermissions() async {
+    try {
+      final raw = await _channel.invokeMethod<Object?>('checkPermissions');
+      return HealthPermissionStatus.fromPlatform(raw);
+    } on MissingPluginException {
+      return const HealthPermissionStatus(granted: <String>{});
+    } on PlatformException {
+      return const HealthPermissionStatus(granted: <String>{});
+    }
+  }
+
+  /// 읽기 권한(운동 세션·심박·속도·거리)을 요청하고, 핵심 권한이 허용되었는지 돌려준다.
+  /// 핵심 권한이 이미 허용되어 있으면 시스템 권한 화면을 띄우지 않고 바로 true 를 돌려준다.
   Future<bool> requestPermissions() async {
     return await _invoke<bool>('requestPermissions') ?? false;
   }

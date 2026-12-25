@@ -209,6 +209,182 @@ void main() {
     });
   });
 
+  group('자동 일시정지 · 자동 재개 (v1.5.0)', () {
+    DateTime at(int seconds) => t0.add(Duration(seconds: seconds));
+
+    test('3초 이상 멈춰 있으면 자동 일시정지하고 경과 시간이 거기서 멈춘다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      tracker.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker.addPosition(_sample(time: at(2), metersNorth: 6));
+
+      // 마지막 움직임(2초)에서 3초가 되기 전에는 일시정지하지 않는다.
+      expect(tracker.checkAutoPause(at(4)), isFalse);
+      expect(tracker.isPaused, isFalse);
+      expect(tracker.pauseMode, LivePauseMode.none);
+
+      // 2초 + 3초 = 5초 시점에 자동 일시정지.
+      expect(tracker.checkAutoPause(at(5)), isTrue);
+      expect(tracker.isPaused, isTrue);
+      expect(tracker.isAutoPaused, isTrue);
+      expect(tracker.isManualPaused, isFalse);
+      expect(tracker.pauseMode, LivePauseMode.auto);
+      expect(tracker.autoPausedAt, at(5));
+
+      // 자동 일시정지 중에는 경과 시간이 멈춘다.
+      expect(tracker.elapsedAt(at(5)), closeTo(5.0, 0.001));
+      expect(tracker.elapsedAt(at(60)), closeTo(5.0, 0.001));
+
+      // 아직 정지 중인 측정값은 기록되지 않는다.
+      final still = tracker.addPosition(
+        _sample(time: at(6), metersNorth: 6.5),
+      );
+      expect(still.accepted, isFalse);
+      expect(still.reason, LiveRejectReason.paused);
+      expect(tracker.length, 3);
+      expect(tracker.elapsedAt(at(60)), closeTo(5.0, 0.001));
+    });
+
+    test('다시 움직이면 자동으로 재개하고, GPS 지터에는 재개하지 않는다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      tracker.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker.addPosition(_sample(time: at(2), metersNorth: 6));
+      expect(tracker.checkAutoPause(at(5)), isTrue);
+
+      // 1m 흔들림은 지터로 보고 그대로 자동 일시정지 상태를 유지한다.
+      final jitter1 = tracker.addPosition(
+        _sample(time: at(10), metersNorth: 7),
+      );
+      expect(jitter1.accepted, isFalse);
+      expect(jitter1.reason, LiveRejectReason.paused);
+      expect(tracker.isAutoPaused, isTrue);
+
+      final jitter2 = tracker.addPosition(
+        _sample(time: at(11), metersNorth: 7.5),
+      );
+      expect(jitter2.accepted, isFalse);
+      expect(tracker.isAutoPaused, isTrue);
+
+      // 정지 지점(6m)에서 6m 떨어져 1초 만에 움직임 → 자동 재개 + 이 지점 기록.
+      final moved = tracker.addPosition(
+        _sample(time: at(12), metersNorth: 12),
+      );
+      expect(moved.accepted, isTrue);
+      expect(tracker.isPaused, isFalse);
+      expect(tracker.pauseMode, LivePauseMode.none);
+      expect(tracker.length, 4);
+      expect(tracker.totalDistance, closeTo(12.0, 0.05));
+
+      // 정지했던 시간(5초~12초)은 경과 시간에 들어가지 않는다.
+      expect(tracker.elapsedAt(at(12)), closeTo(5.0, 0.001));
+      expect(tracker.elapsedAt(at(13)), closeTo(6.0, 0.001));
+    });
+
+    test('사용자가 직접 누른 일시정지(manual)는 다시 움직여도 자동으로 재개하지 않는다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      tracker.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker.addPosition(_sample(time: at(2), metersNorth: 6));
+      tracker.pause(at(3));
+
+      expect(tracker.isPaused, isTrue);
+      expect(tracker.isManualPaused, isTrue);
+      expect(tracker.isAutoPaused, isFalse);
+      expect(tracker.pauseMode, LivePauseMode.manual);
+
+      // 시간이 아무리 지나도 자동 일시정지 판정은 일어나지 않는다.
+      expect(tracker.checkAutoPause(at(600)), isFalse);
+      expect(tracker.isManualPaused, isTrue);
+
+      // 크게 움직이는 측정값이 들어와도 수동 일시정지 중에는 버리고 재개하지 않는다.
+      final moving = tracker.addPosition(
+        _sample(time: at(601), metersNorth: 60),
+      );
+      expect(moving.accepted, isFalse);
+      expect(moving.reason, LiveRejectReason.paused);
+      expect(tracker.isPaused, isTrue);
+      expect(tracker.isManualPaused, isTrue);
+      expect(tracker.elapsedAt(at(600)), closeTo(3.0, 0.001));
+
+      // 사용자가 직접 계속하기(resume)를 누른 뒤에만 이어진다.
+      tracker.resume(at(600));
+      expect(tracker.isPaused, isFalse);
+      expect(tracker.pauseMode, LivePauseMode.none);
+      final resumed = tracker.addPosition(
+        _sample(time: at(601), metersNorth: 63),
+      );
+      expect(resumed.accepted, isTrue);
+      expect(tracker.elapsedAt(at(601)), closeTo(4.0, 0.001));
+    });
+
+    test('정지 중 측정값이 계속 들어와도 3초가 지나면 자동 일시정지한다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      tracker.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker.addPosition(_sample(time: at(2), metersNorth: 6));
+
+      // 3초: 아직 3초가 지나지 않았다 (0.2m / 1s = 0.2 m/s → 정지).
+      final s3 = tracker.addPosition(
+        _sample(time: at(3), metersNorth: 6.2),
+      );
+      expect(s3.accepted, isTrue);
+      expect(tracker.isPaused, isFalse);
+
+      // 5초: 마지막 움직임(2초)에서 3초 경과 → 자동 일시정지, 이 정지 측정값은 버린다.
+      final s5 = tracker.addPosition(
+        _sample(time: at(5), metersNorth: 6.4),
+      );
+      expect(s5.accepted, isFalse);
+      expect(s5.reason, LiveRejectReason.paused);
+      expect(tracker.isAutoPaused, isTrue);
+      expect(tracker.autoPausedAt, at(5));
+      expect(tracker.elapsedAt(at(5)), closeTo(5.0, 0.001));
+      expect(tracker.elapsedAt(at(30)), closeTo(5.0, 0.001));
+    });
+
+    test('느린 속도(0.8 m/s 미만)가 3초 이상 이어지면 자동 일시정지한다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      tracker.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker.addPosition(_sample(time: at(2), metersNorth: 6));
+      // 0.5m / 1s = 0.5 m/s (임계값 0.8 미만)
+      tracker.addPosition(_sample(time: at(3), metersNorth: 6.5));
+      tracker.addPosition(_sample(time: at(4), metersNorth: 7.0));
+      expect(tracker.checkAutoPause(at(4)), isFalse);
+      expect(tracker.checkAutoPause(at(5)), isTrue);
+      expect(tracker.isAutoPaused, isTrue);
+    });
+
+    test('기록 시작 직후 GPS 측정값이 없으면 자동 일시정지하지 않는다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      expect(tracker.checkAutoPause(at(30)), isFalse);
+      expect(tracker.isPaused, isFalse);
+    });
+
+    test('자동 일시정지 시각은 마지막 움직임 + 3초이고, 거기까지의 시간만 인정한다', () {
+      final tracker = LiveRunTracker()..start(t0);
+      tracker.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker.addPosition(_sample(time: at(2), metersNorth: 6));
+      // 5.2초에 자동 일시정지 판정이 들어온 경우에도 시각은 5초(마지막 움직임 + 3초)다.
+      expect(
+        tracker.checkAutoPause(t0.add(const Duration(milliseconds: 5200))),
+        isTrue,
+      );
+      expect(tracker.autoPausedAt, at(5));
+      expect(tracker.elapsedAt(at(40)), closeTo(5.0, 0.001));
+      // 1.5초쯤 지난 뒤 판정이 들어와도 자동 일시정지 시각은 5초로 같다.
+      final tracker2 = LiveRunTracker()..start(t0);
+      tracker2.addPosition(_sample(time: at(0), metersNorth: 0));
+      tracker2.addPosition(_sample(time: at(1), metersNorth: 3));
+      tracker2.addPosition(_sample(time: at(2), metersNorth: 6));
+      expect(tracker2.checkAutoPause(t0.add(const Duration(milliseconds: 6500))), isTrue);
+      expect(tracker2.autoPausedAt, at(5));
+      expect(tracker2.elapsedAt(at(40)), closeTo(5.0, 0.001));
+    });
+  });
+
   group('RunData · GPX', () {
     test('buildRunData는 기록과 같은 거리·시간·마커를 담는다', () {
       final tracker = LiveRunTracker()..start(t0);

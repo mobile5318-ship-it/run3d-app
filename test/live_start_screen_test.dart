@@ -6,6 +6,7 @@ import 'package:run3d/services/run_progress.dart';
 import 'package:run3d/services/start_countdown.dart';
 import 'package:run3d/services/tts_service.dart';
 import 'package:run3d/widgets/countdown_overlay.dart';
+import 'package:run3d/widgets/free_run_card.dart';
 import 'package:run3d/widgets/goal_progress_card.dart';
 import 'package:run3d/widgets/live_start_screen.dart';
 
@@ -27,7 +28,7 @@ class _StartScreenHarness extends StatefulWidget {
   final GpsStatus gpsStatus;
   final TtsStatus ttsStatus;
   final bool busy;
-  final bool ttsBusy;
+  final bool initialGoalMode;
 
   const _StartScreenHarness({
     this.gpsStatus = const GpsStatus(
@@ -42,7 +43,7 @@ class _StartScreenHarness extends StatefulWidget {
       engine: 'Samsung TTS',
     ),
     this.busy = false,
-    this.ttsBusy = false,
+    this.initialGoalMode = true,
   });
 
   @override
@@ -51,12 +52,9 @@ class _StartScreenHarness extends StatefulWidget {
 
 class _StartScreenHarnessState extends State<_StartScreenHarness> {
   RunGoal goal = const RunGoal();
-  bool goalEnabled = true;
-  bool voiceEnabled = true;
+  late bool goalMode = widget.initialGoalMode;
   int goalChanges = 0;
-  int goalToggles = 0;
-  int voiceToggles = 0;
-  int voiceTests = 0;
+  int modeChanges = 0;
   int gpsTaps = 0;
   int starts = 0;
 
@@ -65,25 +63,19 @@ class _StartScreenHarnessState extends State<_StartScreenHarness> {
     return _host(
       LiveStartScreen(
         goal: goal,
-        goalEnabled: goalEnabled,
-        voiceEnabled: voiceEnabled,
+        goalMode: goalMode,
         gpsStatus: widget.gpsStatus,
         ttsStatus: widget.ttsStatus,
-        ttsBusy: widget.ttsBusy,
         busy: widget.busy,
+        map: const _FakeMap(),
         onGoalChanged: (g) => setState(() {
           goalChanges++;
           goal = g;
         }),
-        onGoalEnabledChanged: (enabled) => setState(() {
-          goalToggles++;
-          goalEnabled = enabled;
+        onGoalModeChanged: (mode) => setState(() {
+          modeChanges++;
+          goalMode = mode;
         }),
-        onVoiceEnabledChanged: (enabled) => setState(() {
-          voiceToggles++;
-          voiceEnabled = enabled;
-        }),
-        onTestVoice: () => setState(() => voiceTests++),
         onGpsTap: () => setState(() => gpsTaps++),
         onStart: () => setState(() => starts++),
         onPickGpx: () {},
@@ -94,24 +86,138 @@ class _StartScreenHarnessState extends State<_StartScreenHarness> {
   }
 }
 
+class _FakeMap extends StatelessWidget {
+  const _FakeMap();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      key: ValueKey('setup-map'),
+      color: Color(0xFF0B0F14),
+    );
+  }
+}
+
 void main() {
-  group('시작 화면 (나이키 런 스타일)', () {
-    testWidgets('목표 거리·시간 · GPS 상태 · TTS 배지 · START 버튼을 보여 준다', (tester) async {
+  group('시작 화면 v1.5.0 (지도 · 모드 선택 · 음성 항상 켜짐)', () {
+    testWidgets('지도 · 현재 위치 마커 · 두 가지 러닝 모드 · START 를 보여 준다', (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(const _StartScreenHarness());
 
-      expect(find.text('오늘의 러닝'), findsOneWidget);
+      // 지도가 시작 화면에 표시되고, GPS가 잡히면 마커는 녹색(수신 완료) 상태다.
+      expect(find.byKey(const ValueKey('setup-map')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('현재 위치 마커: GPS 수신 완료, 녹색'),
+        findsOneWidget,
+      );
+
+      // 기존 "GPS 연결됨" 텍스트 카드는 없앴다.
+      expect(find.textContaining('GPS 연결됨'), findsNothing);
+
+      // 러닝 모드 두 가지를 버튼으로 선택한다.
+      expect(find.text('러닝 모드'), findsOneWidget);
+      expect(find.text('목표 설정'), findsOneWidget);
+      expect(find.text('자유 러닝'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mode-goal')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mode-free')), findsOneWidget);
+
+      // 기본은 목표 설정 모드다.
       expect(find.text('목표 거리'), findsOneWidget);
       expect(find.text('목표 시간'), findsOneWidget);
       expect(find.text('5.0'), findsOneWidget);
       expect(find.text('30'), findsOneWidget);
       expect(find.text('목표 페이스 6:00 /km'), findsOneWidget);
-      expect(find.text('GPS 연결됨 (정확도 8m)'), findsOneWidget);
+
+      // 음성 안내는 항상 켜져 있고, ON/OFF 토글과 테스트 버튼은 없다.
+      expect(find.text('항상 켜짐'), findsOneWidget);
       expect(find.text('TTS 준비됨 · Samsung TTS · 한국어'), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-toggle')), findsNothing);
+      expect(find.byKey(const ValueKey('voice-test-button')), findsNothing);
+      expect(find.text('테스트'), findsNothing);
+      expect(find.text('음성 ON'), findsNothing);
+      expect(find.text('음성 OFF'), findsNothing);
+
       expect(find.text('START'), findsOneWidget);
       expect(find.text('GPX 불러오기'), findsOneWidget);
       expect(find.text('헬스 커넥트'), findsOneWidget);
       expect(find.text('샘플 보기'), findsOneWidget);
+    });
+
+    testWidgets('GPS 수신 전에는 주황색 마커, 위치 권한이 없으면 회색 마커와 안내 칩을 보여 준다',
+        (tester) async {
+      _usePhoneSize(tester);
+
+      // 수신 중 (권한·서비스는 준비됐지만 아직 fix 없음) → 주황색 마커, 안내 텍스트 없음.
+      await tester.pumpWidget(
+        const _StartScreenHarness(
+          gpsStatus: GpsStatus(serviceEnabled: true, permissionGranted: true),
+        ),
+      );
+      expect(
+        find.bySemanticsLabel('현재 위치 마커: GPS 수신 중, 주황색'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('gps-map-hint')), findsNothing);
+      expect(find.textContaining('GPS 수신 중'), findsNothing);
+
+      // 위치 권한 없음 → 회색 마커 + 탭하면 권한을 요청하는 안내 칩.
+      await tester.pumpWidget(
+        const _StartScreenHarness(
+          gpsStatus: GpsStatus(serviceEnabled: true, permissionGranted: false),
+        ),
+      );
+      expect(
+        find.bySemanticsLabel('현재 위치 마커: 위치 꺼짐, 회색'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('gps-map-hint')), findsOneWidget);
+      expect(find.text('탭하여 위치 권한 허용'), findsOneWidget);
+
+      final harness = tester
+          .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
+      await tester.tap(find.byKey(const ValueKey('gps-map-hint')));
+      await tester.pump();
+      expect(harness.gpsTaps, 1);
+
+      // 확인 중 → 스피너 칩.
+      await tester.pumpWidget(
+        const _StartScreenHarness(gpsStatus: GpsStatus(checking: true)),
+      );
+      expect(find.byKey(const ValueKey('gps-map-checking')), findsOneWidget);
+      expect(find.text('GPS 확인 중...'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('현재 위치 마커: 위치 꺼짐, 회색'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('자유 러닝 모드를 누르면 목표 입력이 사라지고 "바로 시작" 버튼으로 바뀐다', (tester) async {
+      _usePhoneSize(tester);
+      await tester.pumpWidget(const _StartScreenHarness());
+      final harness = tester
+          .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
+
+      await tester.tap(find.byKey(const ValueKey('mode-free')));
+      await tester.pump();
+      expect(harness.modeChanges, 1);
+      expect(harness.goalMode, false);
+
+      // 목표 스테퍼는 사라지고 자유 러닝 안내가 보인다.
+      expect(find.text('목표 거리'), findsNothing);
+      expect(find.byKey(const ValueKey('goal-km-plus')), findsNothing);
+      expect(
+        find.text('목표 없이 바로 달려요. 1km마다 이번 구간 페이스를 음성으로 알려드려요.'),
+        findsOneWidget,
+      );
+      expect(find.text('바로 시작'), findsOneWidget);
+      expect(find.text('START'), findsNothing);
+
+      // 다시 목표 설정 모드로.
+      await tester.tap(find.byKey(const ValueKey('mode-goal')));
+      await tester.pump();
+      expect(harness.goalMode, true);
+      expect(find.text('목표 거리'), findsOneWidget);
+      expect(find.text('START'), findsOneWidget);
     });
 
     testWidgets('목표 거리 · 시간 스테퍼가 ±0.5km / ±1분 조정 콜백을 부른다', (tester) async {
@@ -120,6 +226,7 @@ void main() {
       final harness = tester
           .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
 
+      await tester.ensureVisible(find.byKey(const ValueKey('goal-km-plus')));
       await tester.tap(find.byKey(const ValueKey('goal-km-plus')));
       await tester.pump();
       expect(harness.goal.targetKm, 5.5);
@@ -139,67 +246,32 @@ void main() {
       expect(harness.goalChanges, 4);
     });
 
-    testWidgets('목표 코칭을 끄면 스테퍼가 잠기고 자유 러닝 문구로 바뀐다', (tester) async {
+    testWidgets('START 를 누르면 onStart 를 부르고, busy 이면 비활성화된다', (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(const _StartScreenHarness());
       final harness = tester
           .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
-
-      await tester.tap(find.byKey(const ValueKey('goal-toggle')));
-      await tester.pump();
-      expect(harness.goalToggles, 1);
-      expect(harness.goalEnabled, false);
-
-      expect(find.text('목표 코칭 OFF'), findsOneWidget);
-      expect(find.text('목표 꺼짐 · 자유롭게 달리기'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('goal-km-plus')));
-      await tester.pump();
-      expect(harness.goalChanges, 0); // 꺼져 있을 때는 조절되지 않는다.
-    });
-
-    testWidgets('음성 토글 · 테스트 · START · GPS 카드 탭이 각 콜백을 부른다', (tester) async {
-      _usePhoneSize(tester);
-      await tester.pumpWidget(const _StartScreenHarness());
-      final harness = tester
-          .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
-
-      await tester.tap(find.byKey(const ValueKey('voice-toggle')));
-      await tester.pump();
-      expect(harness.voiceToggles, 1);
-      expect(harness.voiceEnabled, false);
-
-      await tester.tap(find.byKey(const ValueKey('voice-test-button')));
-      await tester.pump();
-      expect(harness.voiceTests, 1);
-
-      await tester.tap(find.byKey(const ValueKey('gps-status-card')));
-      await tester.pump();
-      expect(harness.gpsTaps, 1);
 
       await tester.ensureVisible(find.byKey(const ValueKey('start-button')));
       await tester.tap(find.byKey(const ValueKey('start-button')));
       await tester.pump();
       expect(harness.starts, 1);
+
+      await tester.pumpWidget(const _StartScreenHarness(busy: true));
+      final busyHarness = tester
+          .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
+      await tester.ensureVisible(find.byKey(const ValueKey('start-button')));
+      await tester.tap(find.byKey(const ValueKey('start-button')));
+      await tester.pump();
+      expect(busyHarness.starts, 1);
+      expect(find.text('START'), findsNothing);
     });
 
-    testWidgets('GPS 수신 중 → 연결됨, 위치 권한 필요, TTS 실패 배지를 상황에 맞게 보여 준다',
-        (tester) async {
+    testWidgets('TTS 실패 배지와 자유 러닝 기본 모드를 상황에 맞게 보여 준다', (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(
         const _StartScreenHarness(
-          gpsStatus: GpsStatus(serviceEnabled: true, permissionGranted: true),
-          ttsStatus:
-              TtsStatus(ready: false, korean: false, state: 'INITIALIZING'),
-        ),
-      );
-      expect(find.text('GPS 수신 중...'), findsOneWidget);
-      expect(find.text('야외에서 GPS 신호를 받는 중이에요'), findsOneWidget);
-      expect(find.text('TTS 준비 중...'), findsOneWidget);
-
-      await tester.pumpWidget(
-        const _StartScreenHarness(
-          gpsStatus: GpsStatus(serviceEnabled: true, permissionGranted: false),
+          initialGoalMode: false,
           ttsStatus: TtsStatus(
             ready: false,
             korean: false,
@@ -208,29 +280,12 @@ void main() {
           ),
         ),
       );
-      expect(find.text('위치 권한이 필요해요'), findsOneWidget);
-      expect(find.text('탭하여 위치 권한 허용'), findsOneWidget);
       expect(
         find.text('TTS 초기화 실패 · 엔진 초기화 실패 (기기 기본 엔진, code=-1)'),
         findsOneWidget,
       );
-    });
-
-    testWidgets('busy 이면 START 가 비활성화되고 스피너를 보여 준다', (tester) async {
-      _usePhoneSize(tester);
-      await tester.pumpWidget(
-        const _StartScreenHarness(busy: true, ttsBusy: true),
-      );
-      final harness = tester
-          .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));
-
-      await tester.ensureVisible(find.byKey(const ValueKey('start-button')));
-      await tester.tap(find.byKey(const ValueKey('start-button')));
-      await tester.pump();
-      expect(harness.starts, 0);
-      expect(find.byKey(const ValueKey('start-button')).evaluate().length, 1);
-      expect(find.text('START'), findsNothing);
-      expect(find.text('확인 중'), findsOneWidget);
+      expect(find.text('바로 시작'), findsOneWidget);
+      expect(find.text('목표 거리'), findsNothing);
     });
   });
 
@@ -264,6 +319,14 @@ void main() {
       expect(find.text('카운트다운이 끝나면 바로 달리기를 시작합니다'), findsOneWidget);
     });
 
+    testWidgets('자유 러닝(goal 없음)이면 목표 요약을 숨긴다', (tester) async {
+      _usePhoneSize(tester);
+      final countdown = StartCountdown();
+      await tester.pumpWidget(_host(CountdownOverlay(step: countdown.current)));
+      expect(find.text('3'), findsOneWidget);
+      expect(find.byKey(const ValueKey('countdown-goal')), findsNothing);
+    });
+
     testWidgets('step 이 null 이면 아무것도 그리지 않는다', (tester) async {
       await tester.pumpWidget(_host(const CountdownOverlay(step: null)));
       expect(find.text('3'), findsNothing);
@@ -271,7 +334,7 @@ void main() {
   });
 
   group('목표 대비 현황 카드', () {
-    testWidgets('진행 문구 · 남은 거리/시간 · 1km 구간 칩을 보여 준다', (tester) async {
+    testWidgets('진행 문구 · 남은 거리/시간 · 1km 구간 칩을 보여 주고 음성 토글은 없다', (tester) async {
       _usePhoneSize(tester);
       final progress = GoalProgress.compute(
         goal: const RunGoal(targetKm: 5.0, targetMinutes: 30.0),
@@ -288,9 +351,7 @@ void main() {
           GoalProgressCard(
             progress: progress,
             splits: splits,
-            voiceEnabled: true,
             lastAnnouncement: '2킬로미터 통과.',
-            onVoiceEnabledChanged: (_) {},
           ),
         ),
       );
@@ -301,35 +362,76 @@ void main() {
       expect(find.text('2 km · 5:48'), findsOneWidget);
       expect(find.text('최근 안내: 2킬로미터 통과.'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-voice-toggle')), findsNothing);
+      expect(find.text('음성 ON'), findsNothing);
     });
 
-    testWidgets('1km 기록이 없으면 대기 문구를 보여 주고 음성 토글이 콜백을 부른다', (tester) async {
+    testWidgets('1km 기록이 없으면 대기 문구를 보여 준다', (tester) async {
       _usePhoneSize(tester);
-      var toggled = false;
       final progress = GoalProgress.compute(
         goal: const RunGoal(),
-        goalEnabled: false,
+        goalEnabled: true,
         distanceMeters: 0,
         elapsedSeconds: 0,
       );
       await tester.pumpWidget(
+        _host(GoalProgressCard(progress: progress, splits: const [])),
+      );
+
+      expect(find.text('목표 5.0 km 중 0.00 km'), findsOneWidget);
+      expect(find.text('1km 통과 기록을 기다리는 중...'), findsOneWidget);
+    });
+  });
+
+  group('자유 러닝 HUD 카드', () {
+    testWidgets('거리 · 경과 시간 · 평균 페이스 · 1km 구간 기록 칩을 깔끔하게 보여 준다', (tester) async {
+      _usePhoneSize(tester);
+      const splits = [
+        KmSplit(km: 1, splitSeconds: 372, elapsedSeconds: 372),
+        KmSplit(km: 2, splitSeconds: 348, elapsedSeconds: 720),
+      ];
+      await tester.pumpWidget(
         _host(
-          GoalProgressCard(
-            progress: progress,
-            splits: const [],
-            voiceEnabled: true,
-            onVoiceEnabledChanged: (enabled) => toggled = !enabled,
+          const FreeRunCard(
+            distanceMeters: 2100,
+            elapsedSeconds: 720,
+            splits: splits,
+            lastAnnouncement: '2킬로미터 통과, 이번 구간 페이스는 5분 48초입니다.',
           ),
         ),
       );
 
-      expect(find.text('자유 러닝 · 0.00 km'), findsOneWidget);
-      expect(find.text('1km 통과 기록을 기다리는 중...'), findsOneWidget);
+      expect(find.byKey(const ValueKey('free-run-card')), findsOneWidget);
+      expect(find.text('자유 러닝'), findsOneWidget);
+      expect(find.text('목표 없이 달리는 중'), findsOneWidget);
+      expect(find.text('2.10'), findsOneWidget);
+      expect(find.text('12:00'), findsOneWidget);
+      expect(find.text('5:43'), findsOneWidget); // 720초 / 2.1km = 342.9초/km
+      expect(find.text('1 km · 6:12'), findsOneWidget);
+      expect(find.text('2 km · 5:48'), findsOneWidget);
+      expect(
+        find.text('최근 안내: 2킬로미터 통과, 이번 구간 페이스는 5분 48초입니다.'),
+        findsOneWidget,
+      );
+      // 목표 진행 막대 · 음성 토글은 없다.
       expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byKey(const ValueKey('live-voice-toggle')), findsNothing);
+    });
 
-      await tester.tap(find.byKey(const ValueKey('live-voice-toggle')));
-      await tester.pump();
-      expect(toggled, true);
+    testWidgets('거리가 짧으면 평균 페이스는 -- 이고 1km 기록 대기 문구를 보여 준다', (tester) async {
+      _usePhoneSize(tester);
+      await tester.pumpWidget(
+        _host(
+          const FreeRunCard(
+            distanceMeters: 20,
+            elapsedSeconds: 5,
+            splits: [],
+          ),
+        ),
+      );
+      expect(find.text('0.02'), findsOneWidget);
+      expect(find.text('--'), findsOneWidget);
+      expect(find.text('1km 통과 기록을 기다리는 중...'), findsOneWidget);
     });
   });
 }

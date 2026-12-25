@@ -77,9 +77,11 @@ void main() {
         goal: null,
       );
       expect(result.status, KmCoachStatus.splitOnly);
-      expect(result.speech, '1킬로미터 통과. 현재 구간 페이스는 6분 10초입니다.');
+      expect(result.speech, '1킬로미터 통과, 이번 구간 페이스는 6분 10초입니다.');
       expect(result.remainingKm, isNull);
       expect(result.requiredPaceSecondsPerKm, isNull);
+      // 목표 모드 멘트("현재 구간 페이스")와 다른 자유 러닝 전용 문구다.
+      expect(result.speech, isNot(contains('남은 거리')));
     });
 
     test('목표 5km 30분 · 1km를 6분에 통과하면 남은 4km를 6분 페이스로 안내한다', () {
@@ -234,7 +236,7 @@ void main() {
         totalDistanceMeters: 1000,
         goal: null,
       );
-      expect(result.speech, '1킬로미터 통과. 현재 구간 페이스는 계산할 수 없습니다.');
+      expect(result.speech, '1킬로미터 통과, 이번 구간 페이스는 계산할 수 없습니다.');
     });
   });
 
@@ -247,7 +249,7 @@ void main() {
       expect(withGoal, contains('목표 페이스는 킬로미터당 6분입니다. 화이팅!'));
 
       final withoutGoal = RunCoach.buildStartMessage();
-      expect(withoutGoal, contains('1킬로미터마다 현재 구간 페이스를 알려드릴게요.'));
+      expect(withoutGoal, contains('1킬로미터마다 이번 구간 페이스를 알려드릴게요.'));
     });
 
     test('완주 멘트는 목표 달성 여부를 반영한다', () {

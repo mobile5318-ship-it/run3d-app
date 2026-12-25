@@ -109,6 +109,49 @@
       will-change: transform;
     }
 
+    /* 시작 화면 현재 위치 마커 (GPS 수신 전: 주황/회색, 수신 후: 녹색) */
+    .preview-marker {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .preview-marker .dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 3px solid #ffffff;
+      background: #FFB020;
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+      transition: background 0.35s ease, box-shadow 0.35s ease;
+    }
+    .preview-marker .pulse {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: rgba(255, 176, 32, 0.38);
+      animation: preview-pulse 1.8s ease-out infinite;
+    }
+    .preview-marker.state-off .dot {
+      background: #8C96A5;
+    }
+    .preview-marker.state-off .pulse {
+      display: none;
+    }
+    .preview-marker.state-fixed .dot {
+      background: #22C55E;
+      box-shadow: 0 0 14px rgba(34, 197, 94, 0.9);
+    }
+    .preview-marker.state-fixed .pulse {
+      background: rgba(34, 197, 94, 0.38);
+    }
+    @keyframes preview-pulse {
+      0% { transform: scale(0.55); opacity: 0.85; }
+      100% { transform: scale(1.55); opacity: 0; }
+    }
+
     /* 출처 표기 (Esri World Imagery) */
     #attribution {
       position: absolute;
@@ -172,6 +215,7 @@
       var CAMERA_PITCH = 55;
       var CAMERA_ZOOM = 14.9;
       var LIVE_CAMERA_ZOOM = 15.6;
+      var PREVIEW_CAMERA_ZOOM = 15.2;
       var FOLLOW_LERP = 0.14;
 
       var state = {
@@ -188,7 +232,12 @@
         live: false,
         liveCoords: [],
         liveBearing: 0,
-        liveKm: []
+        liveKm: [],
+        // 시작 화면 미리보기 (현재 위치 마커) 상태
+        preview: false,
+        previewCoords: null,
+        previewState: 'searching',
+        previewMarker: null
       };
 
       var map = null;
@@ -230,11 +279,14 @@
       window.updateProgress = updateProgress;
       window.startLiveTrack = startLiveTrack;
       window.appendLivePoint = appendLivePoint;
+      window.startPreview = startPreview;
+      window.updatePreviewLocation = updatePreviewLocation;
 
       function setRoute(route) {
         if (!route || !route.points || route.points.length < 2) return;
-        // 리플레이 경로를 받으면 라이브 추적 상태를 끝낸다.
+        // 리플레이 경로를 받으면 라이브 추적·미리보기 상태를 끝낸다.
         state.live = false;
+        state.preview = false;
         state.liveCoords = [];
         state.liveKm = [];
         state.route = route;
@@ -257,6 +309,7 @@
 
       function startLiveTrack() {
         state.live = true;
+        state.preview = false;
         state.route = null;
         state.points = [];
         state.index = 0;
@@ -271,6 +324,81 @@
         map.getSource('route-full').setData(empty);
         map.getSource('route-progress').setData(empty);
         map.jumpTo({ pitch: CAMERA_PITCH, zoom: LIVE_CAMERA_ZOOM });
+      }
+
+      // ------- 시작 화면 미리보기 (현재 위치 마커) -------
+
+      // 시작 화면 지도를 미리보기 모드로 초기화한다.
+      function startPreview() {
+        state.preview = true;
+        state.live = false;
+        state.route = null;
+        state.points = [];
+        state.index = 0;
+        state.liveCoords = [];
+        state.liveKm = [];
+        state.userPauseUntil = 0;
+        if (!map || !state.mapLoaded) return;
+        clearMarkers();
+        var empty = { type: 'FeatureCollection', features: [] };
+        map.getSource('route-full').setData(empty);
+        map.getSource('route-progress').setData(empty);
+        if (!state.previewCoords) {
+          var c = map.getCenter();
+          state.previewCoords = [c.lng, c.lat];
+        }
+        ensurePreviewMarker();
+        applyPreviewState();
+        state.cameraInitialized = true;
+        map.jumpTo({
+          center: state.previewCoords,
+          zoom: PREVIEW_CAMERA_ZOOM,
+          pitch: CAMERA_PITCH,
+          bearing: 0
+        });
+      }
+
+      // Flutter가 현재 GPS 위치와 마커 상태('off' | 'searching' | 'fixed')를 보낸다.
+      function updatePreviewLocation(lat, lng, previewState) {
+        if (!state.preview) return;
+        if (typeof lat === 'number' && typeof lng === 'number' &&
+            isFinite(lat) && isFinite(lng)) {
+          state.previewCoords = [lng, lat];
+        }
+        if (typeof previewState === 'string') {
+          state.previewState = previewState;
+        }
+        if (!map || !state.mapLoaded) return;
+        ensurePreviewMarker();
+        applyPreviewState();
+      }
+
+      function ensurePreviewMarker() {
+        if (state.previewMarker) return state.previewMarker;
+        var el = document.createElement('div');
+        el.className = 'preview-marker state-searching';
+        el.innerHTML = '<span class="pulse"></span><span class="dot"></span>';
+        var center = state.previewCoords || [129.366, 36.056];
+        state.previewMarker = new maplibregl.Marker({
+          element: el,
+          anchor: 'center'
+        })
+          .setLngLat(center)
+          .addTo(map);
+        return state.previewMarker;
+      }
+
+      function applyPreviewState() {
+        if (!state.previewMarker) return;
+        var el = state.previewMarker.getElement();
+        el.classList.remove('state-off', 'state-searching', 'state-fixed');
+        var s = state.previewState;
+        el.classList.add(
+          s === 'fixed' ? 'state-fixed' : (s === 'off' ? 'state-off' : 'state-searching')
+        );
+        if (state.previewCoords) {
+          state.previewMarker.setLngLat(state.previewCoords);
+        }
       }
 
       // Flutter가 승인된 GPS 지점마다 호출한다.
@@ -529,7 +657,10 @@
 
         post({ type: 'ready' });
 
-        if (state.live) {
+        if (state.preview) {
+          ensurePreviewMarker();
+          applyPreviewState();
+        } else if (state.live) {
           renderLiveTrack();
         } else if (state.route) {
           buildRouteLayers();
@@ -548,6 +679,10 @@
         if (state.arrowMarker) {
           state.arrowMarker.remove();
           state.arrowMarker = null;
+        }
+        if (state.previewMarker) {
+          state.previewMarker.remove();
+          state.previewMarker = null;
         }
       }
 
@@ -637,6 +772,10 @@
       }
 
       function followTarget() {
+        if (state.preview) {
+          if (!state.previewCoords) return null;
+          return [state.previewCoords[1], state.previewCoords[0], 0];
+        }
         if (state.live) {
           if (!state.liveCoords.length) return null;
           var c = state.liveCoords[state.liveCoords.length - 1];
@@ -652,7 +791,9 @@
             var lat = p[0];
             var lng = p[1];
             var brg = typeof p[2] === 'number' ? p[2] : 0;
-            var targetZoom = state.live ? LIVE_CAMERA_ZOOM : CAMERA_ZOOM;
+            var targetZoom = state.preview
+              ? PREVIEW_CAMERA_ZOOM
+              : (state.live ? LIVE_CAMERA_ZOOM : CAMERA_ZOOM);
 
             if (!state.cameraInitialized) {
               state.cameraInitialized = true;

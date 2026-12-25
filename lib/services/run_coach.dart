@@ -151,21 +151,26 @@ class RunCoach {
     final validSplit =
         splitSeconds.isFinite && splitSeconds > 0 ? splitSeconds : null;
     final totalKm = totalDistanceMeters / 1000.0;
-    final splitSentence = validSplit == null
-        ? '현재 구간 페이스는 계산할 수 없습니다.'
-        : '현재 구간 페이스는 ${formatPaceSpeech(validSplit)}입니다.';
-    final head = '$km킬로미터 통과. $splitSentence';
 
+    // 자유 러닝(목표 없음): 목표 대비 필요 페이스 없이 이번 구간 페이스만 안내한다.
     if (goal == null) {
+      final splitSentence = validSplit == null
+          ? '이번 구간 페이스는 계산할 수 없습니다.'
+          : '이번 구간 페이스는 ${formatPaceSpeech(validSplit)}입니다.';
       return KmCoachResult(
         km: km,
         splitSeconds: splitSeconds,
         elapsedSeconds: elapsedSeconds,
         totalKm: totalKm,
         status: KmCoachStatus.splitOnly,
-        speech: head,
+        speech: '$km킬로미터 통과, $splitSentence',
       );
     }
+
+    final splitSentence = validSplit == null
+        ? '현재 구간 페이스는 계산할 수 없습니다.'
+        : '현재 구간 페이스는 ${formatPaceSpeech(validSplit)}입니다.';
+    final head = '$km킬로미터 통과. $splitSentence';
 
     final remainingKm = _nonNegative(goal.targetKm - totalKm);
     final remainingSeconds = goal.targetSeconds - elapsedSeconds;
@@ -266,7 +271,7 @@ class RunCoach {
   /// 달리기 시작 멘트.
   static String buildStartMessage({RunGoal? goal}) {
     if (goal == null) {
-      return '러닝을 시작합니다. 1킬로미터마다 현재 구간 페이스를 알려드릴게요. 화이팅!';
+      return '러닝을 시작합니다. 1킬로미터마다 이번 구간 페이스를 알려드릴게요. 화이팅!';
     }
     return '러닝을 시작합니다. 오늘 목표는 ${formatKmSpeech(goal.targetKm)}를 '
         '${formatDurationSpeech(goal.targetSeconds)} 안에 완주하는 거예요. '

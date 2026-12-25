@@ -8,6 +8,48 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../app_colors.dart';
 import '../models/run_data.dart';
 
+/// 시작 화면 지도에 표시하는 현재 위치 마커 상태.
+///
+/// - [off]: 위치 권한/서비스가 없어 위치를 얻지 못함 (회색 마커)
+/// - [searching]: GPS 수신 중 (주황색 마커)
+/// - [fixed]: GPS 수신 완료 (녹색 마커)
+enum PreviewMarkerState { off, searching, fixed }
+
+/// 시작 화면 미리보기 위치와 마커 상태.
+class PreviewLocation {
+  /// 현재 위도. 아직 GPS 측정값이 없으면 null.
+  final double? lat;
+
+  /// 현재 경도.
+  final double? lng;
+
+  /// 마커 상태 (회색 · 주황 · 녹색).
+  final PreviewMarkerState state;
+
+  const PreviewLocation({
+    this.lat,
+    this.lng,
+    this.state = PreviewMarkerState.searching,
+  });
+
+  String get stateName => switch (state) {
+        PreviewMarkerState.off => 'off',
+        PreviewMarkerState.searching => 'searching',
+        PreviewMarkerState.fixed => 'fixed',
+      };
+
+  @override
+  bool operator ==(Object other) {
+    return other is PreviewLocation &&
+        other.lat == lat &&
+        other.lng == lng &&
+        other.state == state;
+  }
+
+  @override
+  int get hashCode => Object.hash(lat, lng, state);
+}
+
 /// 중앙 3D 위성 지도 (WebView + MapLibre GL JS + Esri World Imagery).
 ///
 /// `assets/map.html`을 WebView에 올리고, Flutter → JS 방향으로
@@ -21,10 +63,18 @@ class Map3DView extends StatefulWidget {
   final RunData? data;
   final int index;
 
+  /// true 면 경로 없이 현재 위치 마커만 보여 주는 시작 화면 미리보기 모드로 동작한다.
+  final bool preview;
+
+  /// 미리보기 모드에서 지도에 표시할 현재 위치와 마커 색상 상태.
+  final PreviewLocation? previewLocation;
+
   const Map3DView({
     super.key,
     required this.data,
     required this.index,
+    this.preview = false,
+    this.previewLocation,
   });
 
   @override
@@ -46,6 +96,10 @@ class Map3DViewState extends State<Map3DView> {
   bool _liveMode = false;
   bool _liveStarted = false;
   String? _lastLivePointJs;
+
+  // 시작 화면 미리보기 상태
+  bool _previewStarted = false;
+  String? _lastPreviewJs;
 
   @override
   void initState() {
@@ -107,11 +161,39 @@ class Map3DViewState extends State<Map3DView> {
   }
 
   void _handlePageReady() {
+    if (widget.preview) {
+      _maybeSendPreviewStart();
+      return;
+    }
     if (_liveMode) {
       _maybeSendLiveStart();
     } else {
       _sync(force: true);
     }
+  }
+
+  // ───────────────────────── 시작 화면 미리보기 ─────────────────────────
+
+  void _maybeSendPreviewStart() {
+    if (!widget.preview || !_pageReady || !_styleReady || _previewStarted) {
+      return;
+    }
+    _previewStarted = true;
+    _send('window.startPreview();');
+    _sendPreviewUpdate(force: true);
+  }
+
+  /// 현재 위치와 마커 상태(회색 · 주황 · 녹색)를 JS로 보낸다.
+  void _sendPreviewUpdate({bool force = false}) {
+    if (!widget.preview || !_previewStarted) return;
+    final loc = widget.previewLocation ?? const PreviewLocation();
+    final lat = loc.lat == null ? 'null' : _num(loc.lat!);
+    final lng = loc.lng == null ? 'null' : _num(loc.lng!);
+    final js = 'window.updatePreviewLocation($lat, $lng, '
+        '${jsonEncode(loc.stateName)});';
+    if (!force && js == _lastPreviewJs) return;
+    _lastPreviewJs = js;
+    _send(js);
   }
 
   // ───────────────────────── 라이브 추적 (공개 API) ─────────────────────────
@@ -173,6 +255,12 @@ class Map3DViewState extends State<Map3DView> {
   @override
   void didUpdateWidget(covariant Map3DView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.preview) {
+      if (oldWidget.previewLocation != widget.previewLocation) {
+        _sendPreviewUpdate();
+      }
+      return;
+    }
     if (!identical(oldWidget.data, widget.data)) {
       _lastSentDataId = null;
       _lastSentIndex = null;
