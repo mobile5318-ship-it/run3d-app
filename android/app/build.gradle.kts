@@ -17,9 +17,10 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.run3d.run3d"
-        // Run3D는 Android 7.0(API 24) 이상, Flutter 기본 compileSdk(36)를 사용한다.
+        // Android Health Connect 클라이언트는 Android 8.0(API 26) 이상을 요구한다.
+        // Flutter 기본 compileSdk(36)를 사용한다.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 24
+        minSdk = 26
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -46,4 +47,9 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Android Health Connect 정식 클라이언트 (최신 안정 버전 1.1.0)
+    implementation("androidx.health.connect:connect-client:1.1.0")
 }

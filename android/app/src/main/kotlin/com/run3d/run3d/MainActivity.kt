@@ -1,5 +1,225 @@
 package com.run3d.run3d
 
-import io.flutter.embedding.android.FlutterActivity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.result.ActivityResultLauncher
+import androidx.health.connect.client.PermissionController
+import androidx.health.connect.client.contracts.ExerciseRouteRequestContract
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-class MainActivity : FlutterActivity()
+/**
+ * Run3D 메인 화면.
+ *
+ * ActivityResultContract(권한 요청·운동 경로 동의)를 쓰기 위해 FlutterFragmentActivity를 상속한다.
+ * 헬스 커넥트 연동은 MethodChannel(`com.run3d.run3d/health_connect`)로 Flutter와 통신한다.
+ */
+class MainActivity : FlutterFragmentActivity() {
+
+    companion object {
+        private const val CHANNEL = "com.run3d.run3d/health_connect"
+        private const val ACTION_SHOW_PERMISSIONS_RATIONALE =
+            "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"
+        private const val ACTION_VIEW_PERMISSION_USAGE =
+            "android.intent.action.VIEW_PERMISSION_USAGE"
+        private const val CATEGORY_HEALTH_PERMISSIONS =
+            "android.intent.category.HEALTH_PERMISSIONS"
+    }
+
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private lateinit var repository: HealthConnectRepository
+    private lateinit var permissionLauncher: ActivityResultLauncher<Set<String>>
+    private lateinit var routeLauncher: ActivityResultLauncher<String>
+    private var channel: MethodChannel? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingRouteResult: MethodChannel.Result? = null
+    private var pendingRationale = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        repository = HealthConnectRepository(applicationContext)
+        handleRationaleIntent(intent)
+
+        permissionLauncher = registerForActivityResult(
+            PermissionController.createRequestPermissionResultContract()
+        ) { granted ->
+            val result = pendingPermissionResult
+            pendingPermissionResult = null
+            result?.success(granted.containsAll(HealthConnectRepository.requiredPermissions))
+        }
+
+        routeLauncher = registerForActivityResult(ExerciseRouteRequestContract()) { route ->
+            val result = pendingRouteResult
+            pendingRouteResult = null
+            // 대화상자에서 동의하면 경로를 받고, 거절하면 null이 온다.
+            result?.success(route != null)
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        channel = methodChannel
+        methodChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "checkAvailability" -> result.success(HealthConnectRepository.availability(this))
+
+                "consumeRationaleRequest" -> {
+                    val pending = pendingRationale
+                    pendingRationale = false
+                    result.success(pending)
+                }
+
+                "requestPermissions" -> requestPermissions(result)
+
+                "getSessions" -> {
+                    val days = call.argument<Int>("days") ?: 30
+                    scope.launch {
+                        try {
+                            result.success(repository.readSessions(days))
+                        } catch (e: SecurityException) {
+                            result.error(
+                                "PERMISSION_DENIED",
+                                "헬스 커넥트 권한이 필요합니다. 권한을 허용한 뒤 다시 시도해 주세요.",
+                                null,
+                            )
+                        } catch (e: Exception) {
+                            result.error(
+                                "HEALTH_CONNECT_ERROR",
+                                e.message ?: "헬스 커넥트 운동 기록을 읽지 못했습니다.",
+                                null,
+                            )
+                        }
+                    }
+                }
+
+                "getSessionDetail" -> {
+                    val id = call.argument<String>("id")
+                    if (id.isNullOrEmpty()) {
+                        result.error("INVALID_ARGUMENT", "운동 세션 ID가 없습니다.", null)
+                    } else {
+                        scope.launch {
+                            try {
+                                result.success(repository.readSessionDetail(id))
+                            } catch (e: SecurityException) {
+                                result.error(
+                                    "PERMISSION_DENIED",
+                                    "헬스 커넥트 권한이 필요합니다. 권한을 허용한 뒤 다시 시도해 주세요.",
+                                    null,
+                                )
+                            } catch (e: Exception) {
+                                result.error(
+                                    "HEALTH_CONNECT_ERROR",
+                                    e.message ?: "운동 기록을 불러오지 못했습니다.",
+                                    null,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                "requestRouteConsent" -> requestRouteConsent(call.argument<String>("id"), result)
+
+                "openPlayStore" -> {
+                    openPlayStore()
+                    result.success(null)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun requestPermissions(result: MethodChannel.Result) {
+        if (pendingPermissionResult != null) {
+            result.error("BUSY", "권한 요청이 이미 진행 중입니다.", null)
+            return
+        }
+        scope.launch {
+            try {
+                val granted = repository.grantedPermissions()
+                if (granted.containsAll(HealthConnectRepository.requiredPermissions)) {
+                    result.success(true)
+                    return@launch
+                }
+                pendingPermissionResult = result
+                val missing = HealthConnectRepository.requiredPermissions - granted
+                permissionLauncher.launch(missing)
+            } catch (e: Exception) {
+                result.error(
+                    "HEALTH_CONNECT_ERROR",
+                    e.message ?: "헬스 커넥트 권한 상태를 확인하지 못했습니다.",
+                    null,
+                )
+            }
+        }
+    }
+
+    private fun requestRouteConsent(sessionId: String?, result: MethodChannel.Result) {
+        if (sessionId.isNullOrEmpty()) {
+            result.error("INVALID_ARGUMENT", "운동 세션 ID가 없습니다.", null)
+            return
+        }
+        if (pendingRouteResult != null) {
+            result.error("BUSY", "경로 동의 요청이 이미 진행 중입니다.", null)
+            return
+        }
+        pendingRouteResult = result
+        routeLauncher.launch(sessionId)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isRationaleIntent(intent)) {
+            pendingRationale = true
+            channel?.invokeMethod("showRationale", null)
+        }
+    }
+
+    private fun handleRationaleIntent(intent: Intent?) {
+        if (isRationaleIntent(intent)) {
+            pendingRationale = true
+        }
+    }
+
+    private fun isRationaleIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        val action = intent.action ?: return false
+        return action == ACTION_SHOW_PERMISSIONS_RATIONALE ||
+            (action == ACTION_VIEW_PERMISSION_USAGE && intent.hasCategory(CATEGORY_HEALTH_PERMISSIONS))
+    }
+
+    private fun openPlayStore() {
+        val packageName = HealthConnectRepository.HEALTH_CONNECT_PACKAGE
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName"))
+        try {
+            startActivity(market)
+        } catch (e: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=$packageName"),
+                    )
+                )
+            } catch (_: Exception) {
+                // 스토어를 열 수 없는 기기에서는 아무것도 하지 않는다.
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        channel?.setMethodCallHandler(null)
+        channel = null
+        super.onDestroy()
+    }
+}

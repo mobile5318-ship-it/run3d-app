@@ -1,7 +1,7 @@
 name: run3d
 description: "GPX 러닝 기록을 3D 위성 지도에서 재생하는 무료 러닝 기록 뷰어 (Run3D)"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

@@ -3,6 +3,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Android Health Connect 읽기 권한: 운동 세션 · GPS 경로 · 심박 · 속도 · 거리 -->
+    <uses-permission android:name="android.permission.health.READ_EXERCISE" />
+    <uses-permission android:name="android.permission.health.READ_EXERCISE_ROUTES" />
+    <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
+    <uses-permission android:name="android.permission.health.READ_SPEED" />
+    <uses-permission android:name="android.permission.health.READ_DISTANCE" />
+
     <application
         android:label="Run3D"
         android:usesCleartextTraffic="false"
@@ -29,7 +36,24 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크 (Android 13 이하) -->
+            <intent-filter>
+                <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
+            </intent-filter>
         </activity>
+
+        <!-- 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크 (Android 14 이상) -->
+        <activity-alias
+            android:name="ViewPermissionUsageActivity"
+            android:exported="true"
+            android:targetActivity=".MainActivity"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity-alias>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -42,6 +66,17 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- 헬스 커넥트 앱 설치 여부 확인 -->
+        <package android:name="com.google.android.apps.healthdata" />
+        <!-- 운동 기록을 남기는 자주 쓰는 앱들의 이름 표시용 -->
+        <package android:name="com.sec.android.app.shealth" />
+        <package android:name="com.nike.plusgps" />
+        <package android:name="com.strava" />
+        <package android:name="com.garmin.android.apps.connectmobile" />
+        <package android:name="com.google.android.apps.fitness" />
+        <package android:name="com.runtastic.android" />
+        <package android:name="fi.polar.polarflow" />
+        <package android:name="com.huami.watch.hmwatchmanager" />
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
