@@ -5,6 +5,7 @@ import '../models/run_data.dart';
 import '../models/run_record.dart';
 import '../services/run_history_repository.dart';
 import '../services/run_progress.dart';
+import 'share_card_screen.dart';
 
 /// 최근 활동 카드를 탭했을 때 여는 상세 기록 화면 (v1.6.0).
 ///
@@ -97,6 +98,14 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
     setState(() {
       if (ok) _record = _record.copyWith(title: next);
     });
+  }
+
+  Future<void> _openShareCard() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ShareCardScreen(record: _record),
+      ),
+    );
   }
 
   double? _avgCadence() {
@@ -265,6 +274,25 @@ class _ActivityDetailScreenState extends State<ActivityDetailScreen> {
           ),
           const SizedBox(height: 22),
           _buildMapCard(),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            key: const ValueKey('detail-share-button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.teal,
+              foregroundColor: const Color(0xFF04141A),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              textStyle: const TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            onPressed: _openShareCard,
+            icon: const Icon(Icons.ios_share_rounded, size: 20),
+            label: const Text('공유하기'),
+          ),
           const SizedBox(height: 24),
           const Text(
             '1km 구간 기록',

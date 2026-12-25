@@ -166,13 +166,27 @@ void main() {
           findsOneWidget);
       expect(find.byKey(const ValueKey('stamp-first_run@Q')), findsOneWidget);
 
-      // 참여하기 토글 → 참여 중으로 바뀌고 저장된다.
+      // 참여하기 → 확인 팝업. '아니오'를 누르면 참여되지 않는다 (v1.7.0).
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('challenge-join-weekly_10k')),
         200,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.tap(find.byKey(const ValueKey('challenge-join-weekly_10k')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('challenge-join-dialog')), findsOneWidget);
+      expect(find.text('이 챌린지에 참여하시겠습니까?'), findsOneWidget);
+      expect(find.text('아니오'), findsOneWidget);
+      await tester.tap(find.text('아니오'));
+      await tester.pumpAndSettle();
+      expect(challenges.isJoined('weekly_10k@W20261221'), isFalse);
+      expect(find.byKey(const ValueKey('challenge-join-dialog')), findsNothing);
+
+      // 다시 참여하기 → '예'를 눌러야 참여 중으로 바뀌고 저장된다.
+      await tester.tap(find.byKey(const ValueKey('challenge-join-weekly_10k')));
+      await tester.pumpAndSettle();
+      expect(find.text('이 챌린지에 참여하시겠습니까?'), findsOneWidget);
+      await tester.tap(find.text('예'));
       await tester.pumpAndSettle();
       expect(
         challenges.isJoined('weekly_10k@W20261221'),
@@ -185,10 +199,50 @@ void main() {
         ),
         findsOneWidget,
       );
-      // 다시 누르면 참여 해제.
+      // 이미 참여 중인 버튼을 다시 누르면 참여 해제.
       await tester.tap(find.byKey(const ValueKey('challenge-join-weekly_10k')));
       await tester.pumpAndSettle();
       expect(challenges.isJoined('weekly_10k@W20261221'), isFalse);
+    });
+
+    testWidgets('참여하기를 누르지 않은 챌린지도 목표를 달성하면 자동 참여 · 스탬프 지급된다 (v1.7.0)',
+        (tester) async {
+      _usePhoneSize(tester);
+      await tester.pumpWidget(
+        wrap(
+          ChallengeScreen(
+            history: history,
+            challenges: challenges,
+            now: () => now,
+            celebrateNewStamps: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 6km 기록으로 주간 5K · 첫 러닝이 자동 참여 + 스탬프 지급됐다.
+      expect(challenges.isJoined('weekly_5k@W20261221'), isTrue);
+      expect(challenges.isJoined('first_run@Q'), isTrue);
+      expect(
+        challenges.stamps.map((s) => s.id),
+        containsAll(['weekly_5k@W20261221', 'first_run@Q']),
+      );
+      // 아직 달성하지 못한 챌린지는 참여 전 상태다.
+      expect(challenges.isJoined('weekly_10k@W20261221'), isFalse);
+
+      // 자동 참여된 챌린지 카드 버튼은 '참여 중'으로 보인다.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('challenge-weekly_5k')),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('challenge-join-weekly_5k')),
+          matching: find.text('참여 중'),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('새로 달성한 챌린지가 있으면 "스탬프 획득!" 축하 연출을 띄운다', (tester) async {

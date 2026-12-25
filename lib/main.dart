@@ -16,6 +16,7 @@ import 'models/run_data.dart';
 import 'models/run_record.dart';
 import 'screens/activity_screen.dart';
 import 'screens/challenge_screen.dart';
+import 'screens/share_card_screen.dart';
 import 'services/challenge_repository.dart';
 import 'services/challenge_service.dart';
 import 'services/gps_status.dart';
@@ -34,10 +35,12 @@ import 'services/weather_service.dart';
 import 'widgets/app_menu_drawer.dart';
 import 'widgets/countdown_overlay.dart';
 import 'widgets/elevation_pace_chart.dart';
+import 'widgets/finish_hold_button.dart';
 import 'widgets/free_run_card.dart';
 import 'widgets/goal_progress_card.dart';
 import 'widgets/health_session_sheet.dart';
 import 'widgets/hud_card.dart';
+import 'widgets/live_run_header.dart';
 import 'widgets/live_start_screen.dart';
 import 'widgets/map_3d_view.dart';
 import 'widgets/stamp_earned_dialog.dart';
@@ -494,15 +497,16 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
   }
 
   /// 지금까지의 기록으로 새로 달성한 챌린지 스탬프를 스탬프함에 저장하고 돌려준다.
+  /// v1.7.0: 참여하기를 누르지 않은 챌린지라도 달성하면 자동 참여 처리한다.
   Future<List<RunStamp>> _syncStamps() async {
     if (!_challengeRepo.isLoaded) await _challengeRepo.load();
-    final fresh = ChallengeService.collectNewStamps(
+    return ChallengeService.awardForRecords(
       records: _history.records,
       stamps: _challengeRepo.stamps,
       now: DateTime.now(),
+      joinCompleted: _challengeRepo.joinAll,
+      addStamps: _challengeRepo.addStamps,
     );
-    if (fresh.isNotEmpty) await _challengeRepo.addStamps(fresh);
-    return fresh;
   }
 
   /// 재생 중인 GPX · 헬스 커넥트 기록을 '내 활동'에 저장한다.
@@ -1150,7 +1154,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       // 자동 일시정지 중에 다시 움직여 자동으로 재개되었다.
       _flow.resume();
       if (mounted) setState(() {});
-      unawaited(_speak('이어서 러닝을 시작합니다.'));
+      unawaited(_speak(RunCoach.resumeSpeech));
     }
     if (!result.accepted) return;
 
@@ -1202,7 +1206,9 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
           tracker.checkAutoPause(DateTime.now())) {
         // 3초 이상 멈춰 있으면 자동 일시정지한다. GPS 스트림과 타이머는 그대로 두어
         // 다시 움직였을 때 자동으로 재개한다.
-        _flow.pause();
+        if (_flow.pause()) {
+          unawaited(_speak(RunCoach.pauseSpeech, flush: true));
+        }
       }
       setState(() {});
     });
@@ -1217,7 +1223,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _gpsSubscription = null;
     _liveTimer?.cancel();
     _liveTimer = null;
-    unawaited(_tts.stop());
+    unawaited(_speak(RunCoach.pauseSpeech, flush: true));
     if (!mounted) return;
     setState(() {});
   }
@@ -1231,7 +1237,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _startLiveTicker();
     if (!mounted) return;
     setState(() {});
-    unawaited(_speak('이어서 러닝을 시작합니다.'));
+    unawaited(_speak(RunCoach.resumeSpeech));
   }
 
   Future<void> _finishLive() async {
@@ -1296,7 +1302,12 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         goal: _goalEnabled ? _goal : null,
       );
       unawaited(_speak(finishMessage));
-      await _showSavedDialog(file.path, runData, newStamps: newStamps);
+      await _showSavedDialog(
+        file.path,
+        runData,
+        newStamps: newStamps,
+        record: savedRecord,
+      );
     } on FileSystemException {
       _showMessage('GPX 파일을 저장하지 못했어요.');
       if (mounted) setState(() {});
@@ -1312,6 +1323,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     String path,
     RunData data, {
     List<RunStamp> newStamps = const <RunStamp>[],
+    RunRecord? record,
   }) async {
     final fileName = path.split('/').last;
     await showDialog<void>(
@@ -1367,14 +1379,27 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
             child: const Text('닫기',
                 style: TextStyle(color: AppColors.textSecondary)),
           ),
-          FilledButton.icon(
-            style: _tealButtonStyle,
+          TextButton.icon(
+            key: const ValueKey('saved-gpx-share'),
             onPressed: () {
               Navigator.of(dialogContext).pop();
               unawaited(_shareGpx(path));
             },
+            icon: const Icon(Icons.attach_file_rounded,
+                size: 16, color: AppColors.textSecondary),
+            label: const Text('GPX 공유',
+                style: TextStyle(color: AppColors.textSecondary)),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('saved-share-card'),
+            style: _tealButtonStyle,
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              final shareRecord = record ?? RunRecord.fromRunData(data);
+              unawaited(_openShareCard(shareRecord));
+            },
             icon: const Icon(Icons.ios_share_rounded, size: 16),
-            label: const Text('GPX 공유'),
+            label: const Text('공유하기'),
           ),
         ],
       ),
@@ -1383,6 +1408,16 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     if (newStamps.isNotEmpty && mounted) {
       await showStampEarnedDialog(context, newStamps);
     }
+  }
+
+  /// 완주 기록 SNS 공유 카드 화면을 연다 (v1.7.0).
+  Future<void> _openShareCard(RunRecord record) async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ShareCardScreen(record: record),
+      ),
+    );
   }
 
   Future<void> _shareGpx([String? path]) async {
@@ -1411,42 +1446,43 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
   Future<void> _exitLiveMode() async {
     if (!_flow.isLive || _finishingLive) return;
     final tracker = _liveTracker;
-    if (tracker != null && tracker.length > 0) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => _DarkDialog(
-          icon: Icons.close_rounded,
-          title: '실시간 러닝을 종료할까요?',
-          content: const Text(
-            '지금까지 기록한 내용은 저장되지 않아요.',
-            style: TextStyle(
-                color: AppColors.textSecondary, fontSize: 13, height: 1.45),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('계속 달리기',
-                  style: TextStyle(color: AppColors.textSecondary)),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.heart,
-                foregroundColor: const Color(0xFF14060A),
-                textStyle:
-                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('종료'),
-            ),
-          ],
+    // v1.7.0: 기록이 없거나 실내 테스트 중이어도 나가기 버튼을 누르면
+    // 항상 확인을 받고 저장하지 않고 바로 홈(시작 화면)으로 돌아간다.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => _DarkDialog(
+        icon: Icons.close_rounded,
+        title: '기록을 저장하지 않고 종료할까요?',
+        content: const Text(
+          '지금까지 기록한 내용은 저장되지 않아요.',
+          style: TextStyle(
+              color: AppColors.textSecondary, fontSize: 13, height: 1.45),
         ),
-      );
-      if (confirmed != true || !mounted) return;
-    }
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('계속 달리기',
+                style: TextStyle(color: AppColors.textSecondary)),
+          ),
+          FilledButton(
+            key: const ValueKey('live-exit-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.heart,
+              foregroundColor: const Color(0xFF14060A),
+              textStyle:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('종료'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
 
     _countdownTimer?.cancel();
     _countdownTimer = null;
@@ -1577,7 +1613,11 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
         child: Column(
           children: [
-            _buildLiveHeader(tracker),
+            LiveRunHeader(
+              running: running,
+              loading: _loading,
+              onExit: _finishingLive ? null : _exitLiveMode,
+            ),
             if (autoPaused) ...[
               const SizedBox(height: 8),
               _buildAutoPauseBanner(),
@@ -1699,100 +1739,6 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildLiveHeader(LiveRunTracker? tracker) {
-    final String status;
-    if (_flow.isCountdown) {
-      status = '카운트다운 중';
-    } else if (_flow.isPaused && tracker != null && tracker.isAutoPaused) {
-      status = '자동 일시정지 · 움직이면 자동 재개';
-    } else if (_flow.isPaused) {
-      status = '일시정지됨';
-    } else if (tracker == null || tracker.isEmpty) {
-      status = 'GPS 신호를 기다리는 중...';
-    } else {
-      status = '기록 중';
-    }
-    final running = _flow.isRunning;
-    return SizedBox(
-      height: 24,
-      child: Row(
-        children: [
-          Semantics(
-            label: '● LIVE',
-            child: Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: running ? AppColors.heart : AppColors.textMuted,
-                shape: BoxShape.circle,
-                boxShadow: running
-                    ? [
-                        BoxShadow(
-                          color: AppColors.heart.withValues(alpha: 0.7),
-                          blurRadius: 6,
-                          spreadRadius: 1,
-                        ),
-                      ]
-                    : null,
-              ),
-            ),
-          ),
-          const SizedBox(width: 7),
-          const Text(
-            'LIVE · 실시간 러닝',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 14.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.2,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              status,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.only(left: 6),
-              child: SizedBox(
-                width: 13,
-                height: 13,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.8,
-                  color: AppColors.teal,
-                ),
-              ),
-            ),
-          Semantics(
-            button: true,
-            label: '실시간 러닝 종료',
-            child: InkResponse(
-              onTap: _finishingLive ? null : _exitLiveMode,
-              radius: 18,
-              child: const Padding(
-                padding: EdgeInsets.all(2),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 19,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildLiveHud(LiveRunTracker? tracker) {
     final hasPoint = tracker != null && tracker.lastPoint != null;
     final distanceKm = tracker == null ? 0.0 : tracker.totalDistance / 1000.0;
@@ -1830,11 +1776,9 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(width: 8),
         Expanded(
-          child: _ActionButton(
-            icon: Icons.flag_rounded,
-            label: '완주·저장',
-            onTap: busy ? null : _finishLive,
-            filled: true,
+          child: FinishHoldButton(
+            enabled: !busy,
+            onCompleted: busy ? null : _finishLive,
           ),
         ),
       ],

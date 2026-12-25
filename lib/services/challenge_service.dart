@@ -336,6 +336,21 @@ class ChallengeService {
     return result;
   }
 
+  /// 목표를 달성한 챌린지의 uniqueId 목록 (참여 여부와 상관없이, v1.7.0).
+  ///
+  /// 사용자가 `참여하기`를 누르지 않은 챌린지라도 기록이 목표 조건을 달성하면
+  /// 자동으로 참여 처리하기 위해 쓴다.
+  static List<String> completedUniqueIds({
+    required List<RunRecord> records,
+    required List<RunStamp> stamps,
+    required DateTime now,
+  }) {
+    return evaluate(records: records, stamps: stamps, now: now)
+        .where((p) => p.completed)
+        .map((p) => p.uniqueId)
+        .toList();
+  }
+
   /// 방금 달성했지만 아직 스탬프함에 없는 스탬프를 만들어 돌려준다.
   static List<RunStamp> collectNewStamps({
     required List<RunRecord> records,
@@ -358,6 +373,29 @@ class ChallengeService {
       );
     }
     return out;
+  }
+
+  /// [records] 로 방금 달성한 챌린지를 자동 참여 처리하고 스탬프를 지급한다.
+  ///
+  /// v1.7.0: `참여하기`를 누르지 않은 챌린지라도 목표를 달성하면 참여 상태로 바꾸고
+  /// 스탬프를 즉시 지급한다. 실제로 새로 지급된 스탬프를 돌려준다.
+  /// [joinCompleted], [addStamps] 는 저장소 콜백이다.
+  static Future<List<RunStamp>> awardForRecords({
+    required List<RunRecord> records,
+    required List<RunStamp> stamps,
+    required DateTime now,
+    required Future<int> Function(Iterable<String> uniqueIds) joinCompleted,
+    required Future<List<RunStamp>> Function(Iterable<RunStamp> stamps) addStamps,
+  }) async {
+    final fresh = collectNewStamps(records: records, stamps: stamps, now: now);
+    final completed = completedUniqueIds(
+      records: records,
+      stamps: stamps,
+      now: now,
+    );
+    if (completed.isNotEmpty) await joinCompleted(completed);
+    if (fresh.isNotEmpty) return addStamps(fresh);
+    return const <RunStamp>[];
   }
 
   /// [targetKm] 대비 [records] 거리(km)의 진행 비율 (테스트·표시용).

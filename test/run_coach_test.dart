@@ -307,4 +307,11 @@ void main() {
       expect(result.speech, contains('킬로미터당 6분 3초 페이스로 이어가세요.'));
     });
   });
+
+  group('일시정지 · 재개 음성 안내 (v1.7.0)', () {
+    test('일시정지 멘트와 재개 멘트가 정해져 있다', () {
+      expect(RunCoach.pauseSpeech, '운동을 일시정지합니다');
+      expect(RunCoach.resumeSpeech, '운동을 다시 시작합니다');
+    });
+  });
 }

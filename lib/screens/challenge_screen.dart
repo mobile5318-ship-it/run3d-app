@@ -51,18 +51,18 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
     if (!widget.history.isLoaded) await widget.history.load();
     if (!widget.challenges.isLoaded) await widget.challenges.load();
     final now = _now();
-    final fresh = ChallengeService.collectNewStamps(
+    // v1.7.0: 참여하기를 누르지 않은 챌린지도 목표를 달성하면 자동 참여 + 스탬프 지급.
+    final fresh = await ChallengeService.awardForRecords(
       records: widget.history.records,
       stamps: widget.challenges.stamps,
       now: now,
+      joinCompleted: widget.challenges.joinAll,
+      addStamps: widget.challenges.addStamps,
     );
-    if (fresh.isNotEmpty) {
-      await widget.challenges.addStamps(fresh);
-      if (widget.celebrateNewStamps) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(showStampEarnedDialog(context, fresh));
-        });
-      }
+    if (fresh.isNotEmpty && widget.celebrateNewStamps) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(showStampEarnedDialog(context, fresh));
+      });
     }
     final progress = ChallengeService.evaluate(
       records: widget.history.records,
@@ -77,6 +77,70 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
   }
 
   Future<void> _toggleJoin(ChallengeProgress p) async {
+    final joined = widget.challenges.isJoined(p.uniqueId);
+    if (!joined) {
+      // v1.7.0: 참여하기 버튼은 확인 팝업에서 '예'를 눌러야 참여된다.
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          key: const ValueKey('challenge-join-dialog'),
+          backgroundColor: AppColors.card,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: AppColors.cardBorder),
+          ),
+          title: Row(
+            children: [
+              const Icon(Icons.emoji_events_rounded,
+                  size: 21, color: AppColors.teal),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  p.challenge.title,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: const Text(
+            '이 챌린지에 참여하시겠습니까?',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('challenge-join-no'),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text(
+                '아니오',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
+            FilledButton(
+              key: const ValueKey('challenge-join-yes'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.teal,
+                foregroundColor: const Color(0xFF04141A),
+                textStyle:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w900),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('예'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
     await widget.challenges.toggleJoin(p.uniqueId);
     if (!mounted) return;
     setState(() {});

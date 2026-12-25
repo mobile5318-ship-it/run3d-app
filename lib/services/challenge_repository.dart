@@ -114,6 +114,18 @@ class ChallengeRepository {
     return added;
   }
 
+  /// 여러 챌린지의 참여 상태를 한 번에 켠다. 새로 참여 처리된 개수를 돌려준다.
+  /// (v1.7.0: 기록으로 목표를 달성한 챌린지 자동 참여)
+  Future<int> joinAll(Iterable<String> uniqueIds) async {
+    if (!_loaded) await load();
+    var added = 0;
+    for (final id in uniqueIds) {
+      if (_joined.add(id)) added++;
+    }
+    if (added > 0) await _persist();
+    return added;
+  }
+
   /// 챌린지 참여 상태를 켜고 끈다. 켜졌으면 true.
   Future<bool> toggleJoin(String uniqueId) async {
     if (!_loaded) await load();

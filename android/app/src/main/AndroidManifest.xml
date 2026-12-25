@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- 완주 기록 공유 카드 배경으로 쓸 사진을 앨범(갤러리)에서 선택 (v1.7.0)
+         Android 13+: READ_MEDIA_IMAGES · Android 12 이하: READ_EXTERNAL_STORAGE. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
     <!-- Android Health Connect 읽기 권한: 운동 세션 · GPS 경로 · 심박 · 속도 · 거리 -->
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
     <uses-permission android:name="android.permission.health.READ_EXERCISE_ROUTES" />

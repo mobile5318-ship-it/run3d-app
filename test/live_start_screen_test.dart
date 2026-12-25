@@ -189,7 +189,8 @@ void main() {
       );
     });
 
-    testWidgets('자유 러닝 모드를 누르면 목표 스테퍼가 사라지고 "바로 시작" 버튼으로 바뀐다', (tester) async {
+    testWidgets('자유 러닝 모드를 누르면 목표 스테퍼가 사라지고 버튼은 START 로 통일된다 (v1.7.0)',
+        (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(const _StartScreenHarness());
       final harness = tester
@@ -200,12 +201,12 @@ void main() {
       expect(harness.modeChanges, 1);
       expect(harness.goalMode, false);
 
-      // 목표 스테퍼는 사라지고 START 버튼은 "바로 시작" 으로 바뀐다.
+      // 목표 스테퍼는 사라지고 자유 러닝도 버튼 문구는 START 다.
       expect(find.text('목표 거리'), findsNothing);
       expect(find.text('목표 시간'), findsNothing);
       expect(find.byKey(const ValueKey('goal-km-plus')), findsNothing);
-      expect(find.text('바로 시작'), findsOneWidget);
-      expect(find.text('START'), findsNothing);
+      expect(find.text('바로 시작'), findsNothing);
+      expect(find.text('START'), findsOneWidget);
 
       // 다시 목표 설정 모드로.
       await tester.tap(find.byKey(const ValueKey('mode-goal')));

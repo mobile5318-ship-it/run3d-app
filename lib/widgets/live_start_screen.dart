@@ -9,7 +9,7 @@ import 'map_3d_view.dart';
 /// 앱 첫 진입 · 실시간 러닝 시작 화면 (나이키 런 스타일 · v1.6.0 슬림 홈).
 ///
 /// 초기 화면에는 **제목 + 좌측 상단 `≡` 메뉴 버튼 + 3D 지도(GPS 마커) +
-/// [목표 설정] / [자유 러닝] 선택 + [START / 바로 시작]** 만 남긴다.
+/// [목표 설정] / [자유 러닝] 선택 + [START]** 만 남긴다. (v1.7.0: 자유 러닝도 START)
 /// (목표 설정을 고른 경우에만 거리·시간 스테퍼가 나타난다.)
 ///
 /// 음성 안내 상태 배지 · GPX 불러오기 · 헬스 커넥트 · 샘플 보기는 모두
@@ -434,9 +434,9 @@ class LiveStartScreen extends StatelessWidget {
                       const Icon(Icons.play_arrow_rounded,
                           size: 26, color: Color(0xFF04141A)),
                       const SizedBox(width: 6),
-                      Text(
-                        goalMode ? 'START' : '바로 시작',
-                        style: const TextStyle(
+                      const Text(
+                        'START',
+                        style: TextStyle(
                           color: Color(0xFF04141A),
                           fontSize: 25,
                           fontWeight: FontWeight.w900,

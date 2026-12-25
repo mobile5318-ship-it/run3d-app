@@ -130,6 +130,12 @@ class KmCoachResult {
 class RunCoach {
   RunCoach._();
 
+  /// 일시정지(수동·자동) 시 음성 안내 (v1.7.0).
+  static const String pauseSpeech = '운동을 일시정지합니다';
+
+  /// 재개(수동·자동) 시 음성 안내 (v1.7.0).
+  static const String resumeSpeech = '운동을 다시 시작합니다';
+
   /// 이보다 빠른 필요 페이스(초/km)는 현실적이지 않다고 보고 독려 멘트로 바꾼다. (2분 30초/km)
   static const double minReasonablePace = 150.0;
 
