@@ -11,7 +11,12 @@ import '../models/run_data.dart';
 /// 중앙 3D 위성 지도 (WebView + MapLibre GL JS + Esri World Imagery).
 ///
 /// `assets/map.html`을 WebView에 올리고, Flutter → JS 방향으로
-/// `setRoute(route)` 와 `updateProgress(index)` 를 호출해 경로와 재생 위치를 갱신한다.
+/// `setRoute(route)` / `updateProgress(index)` 로 리플레이 경로를 갱신한다.
+///
+/// 실시간 러닝 중에는 [Map3DViewState.startLiveTrack] ·
+/// [Map3DViewState.appendLivePoint] · [Map3DViewState.endLiveTrack] 으로
+/// JS의 `startLiveTrack()` / `appendLivePoint(lat, lng, bearing, kmMarkers)` 를
+/// 호출해 현재 위치를 따라가는 라이브 3D 추적을 그린다.
 class Map3DView extends StatefulWidget {
   final RunData? data;
   final int index;
@@ -23,17 +28,24 @@ class Map3DView extends StatefulWidget {
   });
 
   @override
-  State<Map3DView> createState() => _Map3DViewState();
+  State<Map3DView> createState() => Map3DViewState();
 }
 
-class _Map3DViewState extends State<Map3DView> {
+class Map3DViewState extends State<Map3DView> {
   WebViewController? _controller;
   bool _pageReady = false;
+  bool _styleReady = false;
   int? _lastSentDataId;
   int? _lastSentIndex;
-  bool _sending = false;
-  bool _pendingSync = false;
   String? _errorMessage;
+
+  final List<String> _queue = <String>[];
+  bool _draining = false;
+
+  // 실시간 라이브 추적 상태
+  bool _liveMode = false;
+  bool _liveStarted = false;
+  String? _lastLivePointJs;
 
   @override
   void initState() {
@@ -50,7 +62,7 @@ class _Map3DViewState extends State<Map3DView> {
         NavigationDelegate(
           onPageFinished: (_) {
             _pageReady = true;
-            _sync(force: true);
+            _handlePageReady();
           },
         ),
       );
@@ -79,7 +91,8 @@ class _Map3DViewState extends State<Map3DView> {
       final type = decoded['type'];
       if (type == 'ready') {
         _pageReady = true;
-        _sync(force: true);
+        _styleReady = true;
+        _handlePageReady();
       } else if (type == 'error') {
         final text = decoded['message']?.toString() ?? '지도를 불러오지 못했습니다.';
         if (mounted) setState(() => _errorMessage = text);
@@ -93,6 +106,70 @@ class _Map3DViewState extends State<Map3DView> {
     }
   }
 
+  void _handlePageReady() {
+    if (_liveMode) {
+      _maybeSendLiveStart();
+    } else {
+      _sync(force: true);
+    }
+  }
+
+  // ───────────────────────── 라이브 추적 (공개 API) ─────────────────────────
+
+  /// 지도를 라이브 추적 모드로 초기화한다. (JS `startLiveTrack()`)
+  void startLiveTrack() {
+    _liveMode = true;
+    _liveStarted = false;
+    _lastLivePointJs = null;
+    _lastSentDataId = null;
+    _lastSentIndex = null;
+    _queue.clear();
+    _maybeSendLiveStart();
+  }
+
+  /// 승인된 GPS 지점을 라이브 경로에 추가한다.
+  /// (JS `appendLivePoint(lat, lng, bearing, kmMarkers)`)
+  void appendLivePoint({
+    required double lat,
+    required double lng,
+    required double bearing,
+    required List<KmMarker> kmMarkers,
+  }) {
+    if (!_liveMode) return;
+    final kmJson = jsonEncode([
+      for (final marker in kmMarkers) [marker.km, marker.lat, marker.lon],
+    ]);
+    final js = 'window.appendLivePoint('
+        '${_num(lat)}, ${_num(lng)}, ${_num(bearing)}, $kmJson);';
+    _lastLivePointJs = js;
+    if (_liveStarted && _styleReady) {
+      _send(js);
+    } else {
+      _maybeSendLiveStart();
+    }
+  }
+
+  /// 라이브 추적을 끝내고 일반 리플레이 동기화로 돌아간다.
+  void endLiveTrack() {
+    _liveMode = false;
+    _liveStarted = false;
+    _lastLivePointJs = null;
+    _lastSentDataId = null;
+    _lastSentIndex = null;
+  }
+
+  void _maybeSendLiveStart() {
+    if (!_liveMode || !_pageReady || !_styleReady || _liveStarted) return;
+    _liveStarted = true;
+    _send('window.startLiveTrack();');
+    final last = _lastLivePointJs;
+    if (last != null) _send(last);
+  }
+
+  static String _num(double value) => value.isFinite ? value.toStringAsFixed(7) : '0';
+
+  // ───────────────────────── 리플레이 동기화 ─────────────────────────
+
   @override
   void didUpdateWidget(covariant Map3DView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -100,12 +177,14 @@ class _Map3DViewState extends State<Map3DView> {
       _lastSentDataId = null;
       _lastSentIndex = null;
     }
+    if (_liveMode) return;
     _sync();
   }
 
   void _sync({bool force = false}) {
     final controller = _controller;
     final data = widget.data;
+    if (_liveMode) return;
     if (controller == null || !_pageReady || data == null || data.length == 0) {
       return;
     }
@@ -128,27 +207,29 @@ class _Map3DViewState extends State<Map3DView> {
     }
   }
 
-  Future<void> _send(String js) async {
-    final controller = _controller;
-    if (controller == null) return;
-    if (_sending) {
-      _pendingSync = true;
-      return;
-    }
-    _sending = true;
+  /// JS 명령을 순서대로 하나씩 보낸다. (라이브 지점이 연달아 와도 누락되지 않게 큐 사용)
+  void _send(String js) {
+    if (_controller == null) return;
+    _queue.add(js);
+    unawaited(_drainQueue());
+  }
+
+  Future<void> _drainQueue() async {
+    if (_draining) return;
+    _draining = true;
     try {
-      await controller.runJavaScript(js);
-    } catch (_) {
-      // 페이지가 아직 준비되지 않은 경우 등은 다음 동기화에서 다시 시도한다.
-    }
-    _sending = false;
-    if (_pendingSync) {
-      _pendingSync = false;
-      final data = widget.data;
-      if (data != null && _lastSentIndex != widget.index) {
-        _lastSentIndex = widget.index;
-        await _send('window.updateProgress(${widget.index});');
+      while (_queue.isNotEmpty) {
+        final controller = _controller;
+        if (controller == null) break;
+        final js = _queue.removeAt(0);
+        try {
+          await controller.runJavaScript(js);
+        } catch (_) {
+          // 페이지가 아직 준비되지 않은 경우 등은 다음 동기화에서 다시 시도한다.
+        }
       }
+    } finally {
+      _draining = false;
     }
   }
 

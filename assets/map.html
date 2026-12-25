@@ -171,6 +171,7 @@
 
       var CAMERA_PITCH = 55;
       var CAMERA_ZOOM = 14.9;
+      var LIVE_CAMERA_ZOOM = 15.6;
       var FOLLOW_LERP = 0.14;
 
       var state = {
@@ -182,7 +183,12 @@
         arrowMarker: null,
         mapLoaded: false,
         cameraInitialized: false,
-        userPauseUntil: 0
+        userPauseUntil: 0,
+        // 실시간 라이브 추적 상태
+        live: false,
+        liveCoords: [],
+        liveBearing: 0,
+        liveKm: []
       };
 
       var map = null;
@@ -222,9 +228,15 @@
 
       window.setRoute = setRoute;
       window.updateProgress = updateProgress;
+      window.startLiveTrack = startLiveTrack;
+      window.appendLivePoint = appendLivePoint;
 
       function setRoute(route) {
         if (!route || !route.points || route.points.length < 2) return;
+        // 리플레이 경로를 받으면 라이브 추적 상태를 끝낸다.
+        state.live = false;
+        state.liveCoords = [];
+        state.liveKm = [];
         state.route = route;
         state.points = route.points;
         state.index = 0;
@@ -238,6 +250,115 @@
         state.index = Math.max(0, index | 0);
         if (map && state.mapLoaded && state.route) {
           renderProgress();
+        }
+      }
+
+      // ------- 실시간 라이브 추적 -------
+
+      function startLiveTrack() {
+        state.live = true;
+        state.route = null;
+        state.points = [];
+        state.index = 0;
+        state.liveCoords = [];
+        state.liveBearing = 0;
+        state.liveKm = [];
+        state.cameraInitialized = false;
+        state.userPauseUntil = 0;
+        if (!map || !state.mapLoaded) return;
+        clearMarkers();
+        var empty = { type: 'FeatureCollection', features: [] };
+        map.getSource('route-full').setData(empty);
+        map.getSource('route-progress').setData(empty);
+        map.jumpTo({ pitch: CAMERA_PITCH, zoom: LIVE_CAMERA_ZOOM });
+      }
+
+      // Flutter가 승인된 GPS 지점마다 호출한다.
+      // kmMarkers: [[km, lat, lon], ...] 지금까지 통과한 1km 마커 목록.
+      function appendLivePoint(lat, lng, bearing, kmMarkers) {
+        if (!state.live) return;
+        if (typeof lat !== 'number' || typeof lng !== 'number') return;
+        if (!isFinite(lat) || !isFinite(lng)) return;
+        state.liveCoords.push([lng, lat]);
+        if (typeof bearing === 'number' && isFinite(bearing)) {
+          state.liveBearing = bearing;
+        }
+        if (Array.isArray(kmMarkers)) {
+          state.liveKm = kmMarkers;
+        }
+        renderLiveTrack();
+      }
+
+      function createArrowMarker(lat, lng) {
+        var arrowEl = document.createElement('div');
+        arrowEl.className = 'runner';
+        arrowEl.innerHTML =
+          '<svg width="30" height="30" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg">' +
+          '<polygon points="15,2 27,27 15,21 3,27" fill="#38F5E2" stroke="#FFFFFF" ' +
+          'stroke-width="2" stroke-linejoin="round"/>' +
+          '</svg>';
+        state.arrowMarker = new maplibregl.Marker({
+          element: arrowEl,
+          anchor: 'center',
+          rotationAlignment: 'viewport'
+        })
+          .setLngLat([lng, lat])
+          .addTo(map);
+        return state.arrowMarker;
+      }
+
+      function syncLiveKmMarkers() {
+        if (!Array.isArray(state.liveKm)) return;
+        var existing = {};
+        state.kmElements.forEach(function (item) {
+          existing[item.km] = item;
+        });
+        state.liveKm.forEach(function (k) {
+          if (!k || k.length < 3) return;
+          var km = k[0];
+          if (existing[km]) {
+            existing[km].el.classList.add('passed');
+            return;
+          }
+          var el = document.createElement('div');
+          el.className = 'km-marker passed';
+          el.textContent = String(km);
+          var marker = new maplibregl.Marker({
+            element: el,
+            anchor: 'center'
+          })
+            .setLngLat([k[2], k[1]])
+            .addTo(map);
+          state.kmMarkers.push(marker);
+          state.kmElements.push({ km: km, el: el });
+          existing[km] = true;
+        });
+      }
+
+      function renderLiveTrack() {
+        if (!map || !state.mapLoaded || !state.live || !state.liveCoords.length) {
+          return;
+        }
+        var last = state.liveCoords[state.liveCoords.length - 1];
+        var lat = last[1];
+        var lng = last[0];
+
+        if (!state.arrowMarker) {
+          createArrowMarker(lat, lng);
+        }
+
+        var coords = state.liveCoords.slice();
+        if (coords.length === 1) coords.push(coords[0]);
+        map.getSource('route-progress').setData({
+          type: 'Feature',
+          geometry: { type: 'LineString', coordinates: coords }
+        });
+
+        syncLiveKmMarkers();
+
+        if (state.arrowMarker) {
+          state.arrowMarker.setLngLat([lng, lat]);
+          state.arrowMarker.setRotation(state.liveBearing - map.getBearing());
         }
       }
 
@@ -408,7 +529,9 @@
 
         post({ type: 'ready' });
 
-        if (state.route) {
+        if (state.live) {
+          renderLiveTrack();
+        } else if (state.route) {
           buildRouteLayers();
         }
         requestAnimationFrame(followLoop);
@@ -461,20 +584,7 @@
         });
 
         // 현재 위치 삼각형 화살표
-        var arrowEl = document.createElement('div');
-        arrowEl.className = 'runner';
-        arrowEl.innerHTML =
-          '<svg width="30" height="30" viewBox="0 0 30 30" xmlns="http://www.w3.org/2000/svg">' +
-          '<polygon points="15,2 27,27 15,21 3,27" fill="#38F5E2" stroke="#FFFFFF" ' +
-          'stroke-width="2" stroke-linejoin="round"/>' +
-          '</svg>';
-        state.arrowMarker = new maplibregl.Marker({
-          element: arrowEl,
-          anchor: 'center',
-          rotationAlignment: 'viewport'
-        })
-          .setLngLat(coords[0])
-          .addTo(map);
+        createArrowMarker(coords[0][1], coords[0][0]);
 
         renderProgress();
       }
@@ -526,19 +636,29 @@
         return d;
       }
 
+      function followTarget() {
+        if (state.live) {
+          if (!state.liveCoords.length) return null;
+          var c = state.liveCoords[state.liveCoords.length - 1];
+          return [c[1], c[0], state.liveBearing];
+        }
+        return currentPoint();
+      }
+
       function followLoop() {
         if (map && state.mapLoaded && Date.now() >= state.userPauseUntil) {
-          var p = currentPoint();
+          var p = followTarget();
           if (p) {
             var lat = p[0];
             var lng = p[1];
             var brg = typeof p[2] === 'number' ? p[2] : 0;
+            var targetZoom = state.live ? LIVE_CAMERA_ZOOM : CAMERA_ZOOM;
 
             if (!state.cameraInitialized) {
               state.cameraInitialized = true;
               map.jumpTo({
                 center: [lng, lat],
-                zoom: CAMERA_ZOOM,
+                zoom: targetZoom,
                 pitch: CAMERA_PITCH,
                 bearing: brg
               });
@@ -553,7 +673,7 @@
                   map.getBearing() +
                   shortestDelta(map.getBearing(), brg) * 0.1,
                 pitch: map.getPitch() + (CAMERA_PITCH - map.getPitch()) * 0.1,
-                zoom: map.getZoom() + (CAMERA_ZOOM - map.getZoom()) * 0.08
+                zoom: map.getZoom() + (targetZoom - map.getZoom()) * 0.08
               });
             }
 

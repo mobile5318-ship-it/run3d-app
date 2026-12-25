@@ -1,7 +1,8 @@
 # Run3D — 3D 위성 지도 러닝 기록 뷰어
 
 GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 · Nike Run Club 등)을 **3D 위성 지도** 위에서 네온 청록 경로로 재생해 주는 **무료 안드로이드 앱**입니다.
-회원가입·광고·결제 없이, GPX 파일이나 헬스 커넥트 기록 하나만 있으면 됩니다. 모든 기록은 기기 안에서만 처리되며 어디로도 업로드되지 않습니다.
+**실시간 러닝**을 누르면 폰 GPS로 위치를 실시간 측정해 달리는 동안 3D 지도에 경로를 바로 그리고, 완주 후 GPX로 저장·공유할 수 있습니다.
+회원가입·광고·결제 없이, GPX 파일이나 헬스 커넥트 기록, 또는 폰 GPS 하나만 있으면 됩니다. 모든 기록은 기기 안에서만 처리되며 어디로도 업로드되지 않습니다.
 
 ## 화면 구성
 
@@ -9,7 +10,8 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 2. **HUD 카드 (2행 × 3열)** — 누적 거리(`km`), 현재 페이스(`/km`, 청록 강조), 경과 시간 / 현재 고도(`m`), 케이던스(`spm`), 심박(`bpm`, 붉은색 강조)
 3. **3D 위성 지도** — `webview_flutter` + MapLibre GL JS + Esri World Imagery 타일. 55° 틸트, 진행 방향에 맞춘 부드러운 회전·카메라 추적, 빛나는 네온 시안 경로선, 1 km·2 km·3 km… 원형 마커, 현재 위치 삼각형 화살표
 4. **듀얼 그래프** — 고도(파란 선 + 반투명 채움)와 페이스(청록 선), 현재 재생 지점 수직선 + 흰 점, 우측 상단 `현재시간 / 전체시간`
-5. **컨트롤 바** — 재생/일시정지, 배속 `1x / 2x / 4x / 8x`, `GPX 불러오기`, `헬스 커넥트`, `샘플 러닝 테스트`
+5. **컨트롤 바** — 재생/일시정지, 배속 `1x / 2x / 4x / 8x`, `GPX 불러오기`, `헬스 커넥트`, `실시간 러닝`, `샘플`
+6. **실시간 러닝 화면** — 상단 `● LIVE · 실시간 러닝`, 6칸 HUD(실시간 거리 · 최근 15초 페이스 · 경과 시간 · 고도 · 케이던스 `--` · 심박 `--`), 하단 실시간 고도·페이스 그래프, `[시작]` `[일시정지]` `[완주·저장]` 컨트롤
 
 > 배속 기준: `1x` = 실제 1초에 러닝 60초 재생 (약 30분 러닝이 1x에서 30초).
 
@@ -40,6 +42,16 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 - **헬스 커넥트** 버튼을 누르면 헬스 커넥트에 저장된 최근 30일 운동 세션(운동 종류 · 날짜 · 시간 · 거리 · 출처 앱)을 목록으로 불러와, GPX 파일 없이도 선택한 운동의 GPS 경로 · 심박 · 속도 · 거리를 바로 3D로 재생합니다.
 - 지도를 손으로 드래그/확대하면 4초간 자동 추적이 잠시 멈춘 뒤 다시 따라갑니다.
 
+### 실시간 GPS 러닝 (v1.2.0)
+
+- 컨트롤 바의 **`실시간 러닝`**을 누르면 상단에 `● LIVE · 실시간 러닝`이 표시되고, 지도가 라이브 추적 모드로 바뀝니다.
+- **`시작`**을 누르면 위치·알림 권한을 확인한 뒤 GPS 측정을 시작합니다. 지도 카메라가 현재 위치와 진행 방향을 따라 **55° 3D 틸트**로 부드럽게 회전하며, 네온 경로선 · 1km 마커 · 현재 위치 화살표가 실시간으로 그려집니다.
+- 화면을 꺼도 측정이 유지되도록 **포그라운드 위치 서비스**(`geolocator`)가 상태 알림("Run3D 실시간 러닝")을 띄웁니다.
+- GPS 정확도가 **25m보다 나쁜 측정값**과 직전 지점에서 **초속 12m를 넘는 비정상 점프**는 `lib/services/live_run_tracker.dart`에서 걸러냅니다. 페이스는 최근 15초 이동 거리로 계산합니다.
+- **`일시정지`** 중에는 경과 시간이 멈추고 GPS 스트림을 잠시 끊습니다. **`시작`**을 다시 누르면 이어서 기록합니다.
+- **`완주·저장`**을 누르면 방금 기록을 **GPX 1.1** 문자열로 만들어 앱 문서 폴더의 `runs/run_yyyyMMdd_HHmm.gpx`에 자동 저장하고, 즉시 그 기록으로 **3D 리플레이**로 전환합니다. 저장 완료 창이나 헤더의 공유 아이콘에서 **GPX 공유**(다른 앱으로 내보내기)를 할 수 있습니다.
+- 헤더의 **✕**로 실시간 러닝을 저장하지 않고 종료할 수도 있습니다.
+
 ### 헬스 커넥트 연동 (v1.1.0)
 
 - Android의 **헬스 커넥트 > 내 건강 앱** 목록에 `Run3D`가 표시됩니다. 여기서 권한을 켜거나 끌 수 있습니다.
@@ -58,8 +70,8 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 ## 요구 사항과 개인정보
 
 - **인터넷 연결 필요**: 위성 지도 타일(Esri World Imagery)과 MapLibre GL JS(CDN)를 불러옵니다. 오프라인이면 지도 대신 안내 문구가 표시되고, GPX 파싱·그래프는 그대로 동작합니다.
-- **권한**: 인터넷 · 네트워크 상태 확인, 그리고 사용자가 `헬스 커넥트` 버튼으로 불러올 때만 헬스 커넥트 읽기 권한(운동 세션 · GPS 경로 · 심박 · 속도 · 거리)을 요청합니다. 위치 권한은 요청하지 않습니다.
-- **개인정보**: GPX 파일과 헬스 커넥트 기록은 기기 밖으로 전송·저장되지 않으며, 선택한 운동을 화면에 그릴 때만 사용합니다. 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크로 앱의 권한 안내 화면이 열립니다.
+- **권한**: 인터넷 · 네트워크 상태 확인, 헬스 커넥트는 사용자가 `헬스 커넥트` 버튼으로 불러올 때만 읽기 권한(운동 세션 · GPS 경로 · 심박 · 속도 · 거리)을 요청합니다. 위치 권한(`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`)과 알림 권한(`POST_NOTIFICATIONS`)은 `실시간 러닝 > 시작`을 누를 때만 요청하며, 화면이 꺼져도 측정을 유지하는 포그라운드 위치 서비스(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `WAKE_LOCK`)를 사용합니다.
+- **개인정보**: GPX 파일·헬스 커넥트 기록·실시간 GPS 기록은 기기 밖으로 전송·저장되지 않으며, 저장한 GPX는 앱 문서 폴더의 `runs/`에만 남습니다. 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크로 앱의 권한 안내 화면이 열립니다.
 
 ## 기술 스택
 
@@ -69,6 +81,7 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 | 지도 | `webview_flutter` + MapLibre GL JS 4.7.1 + Esri World Imagery |
 | GPX 파싱 | `xml` (GPX 1.0/1.1, TrackPointExtension) |
 | 파일 선택 | `file_picker` |
+| 실시간 GPS | `geolocator` (포그라운드 위치 서비스) · `permission_handler` · `share_plus` · `path_provider` |
 | 그래프 | Flutter `CustomPainter` (고도 채움 + 페이스 라인) |
 | 날짜 | `intl` |
 | Android | `minSdk 26` (Android 8.0), `compileSdk = flutter.compileSdkVersion` (36), Java 17 |
@@ -80,28 +93,31 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 ```
 run3d/
 ├─ .github/workflows/build-apk.yml   # push 시 APK 빌드·아티팩트 업로드·Release 첨부
-├─ android/                          # 표준 Flutter Android 프로젝트 (INTERNET · 헬스 커넥트 권한, minSdk 26)
+├─ android/                          # 표준 Flutter Android 프로젝트 (INTERNET · 헬스 커넥트 · 위치/포그라운드 서비스 권한, minSdk 26)
 │  └─ app/src/main/kotlin/com/run3d/run3d/
 │     ├─ MainActivity.kt             # MethodChannel · 권한 요청 · 경로 동의 ActivityResult
 │     └─ HealthConnectRepository.kt  # 헬스 커넥트 세션 · 경로 · 심박 · 속도 · 거리 읽기
 ├─ assets/
-│  ├─ map.html                       # MapLibre GL JS 3D 지도 + JS 브리지(setRoute/updateProgress)
+│  ├─ map.html                       # MapLibre GL JS 3D 지도 + JS 브리지(setRoute/updateProgress/startLiveTrack/appendLivePoint)
 │  └─ sample_run.gpx                 # 포항 형산강 수변 5 km 샘플 (고도·심박·케이던스)
 ├─ lib/
-│  ├─ main.dart                      # 앱 진입점, 재생 컨트롤, GPX · 헬스 커넥트 불러오기
+│  ├─ main.dart                      # 앱 진입점, 재생 컨트롤, GPX · 헬스 커넥트 · 실시간 러닝
 │  ├─ app_colors.dart                # 레퍼런스 색상 팔레트
 │  ├─ models/run_data.dart           # RunPoint/RunData, 거리·페이스·방위·1 km 마커 계산
 │  ├─ models/health_session.dart     # 헬스 커넥트 세션·경로·심박·속도 모델
 │  ├─ services/gpx_parser.dart       # GPX XML 파서
 │  ├─ services/health_connect_service.dart  # 헬스 커넥트 MethodChannel 서비스
 │  ├─ services/health_run_mapper.dart       # 헬스 커넥트 기록 → RunData 변환
+│  ├─ services/live_location_service.dart   # geolocator 위치 스트림 · 포그라운드 알림 · 권한
+│  ├─ services/live_run_tracker.dart        # GPS 필터링 · 페이스 · km 마커 · GPX 1.1 생성
 │  └─ widgets/
 │     ├─ hud_card.dart               # 2×3 HUD 카드
 │     ├─ elevation_pace_chart.dart   # 고도·페이스 듀얼 그래프 (CustomPainter)
 │     ├─ health_session_sheet.dart   # 최근 30일 운동 세션 바텀시트
-│     └─ map_3d_view.dart            # WebView 지도 래퍼 (Flutter ↔ JS)
+│     └─ map_3d_view.dart            # WebView 지도 래퍼 (Flutter ↔ JS, 라이브 브리지)
 ├─ test/gpx_parser_test.dart         # 파서·표시 포맷 단위 테스트
 ├─ test/health_run_mapper_test.dart  # 헬스 커넥트 기록 → RunData 변환 단위 테스트
+├─ test/live_run_tracker_test.dart   # GPS 필터링 · 페이스 · GPX 생성 단위 테스트
 └─ pubspec.yaml
 ```
 
@@ -123,4 +139,6 @@ flutter build apk --release
 - **심박·케이던스가 0** — 해당 GPX에 확장 태그(`hr`/`cad`)가 없는 파일입니다. 거리·페이스·고도는 정상 표시됩니다. 헬스 커넥트 기록은 심박(HeartRateRecord)이 없으면 0으로 표시됩니다.
 - **헬스 커넥트 목록이 비어 있음** — 헬스 커넥트 앱 > 내 건강 앱 > Run3D에서 읽기 권한이 켜져 있는지, 삼성 헬스 등 원본 앱이 헬스 커넥트에 기록을 쓰도록 설정되어 있는지 확인하세요.
 - **"GPS 경로가 없는 운동이에요"** — 실내 러닝(트레드밀) 등 위치 기록이 없는 운동입니다. GPS가 기록된 다른 운동이나 GPX 파일을 선택하세요.
+- **실시간 러닝에서 거리가 늘지 않음** — GPS 신호가 잡힐 때까지(야외 하늘 아래) 잠시 기다리세요. 정확도 25m 초과 측정값과 초속 12m 초과 점프는 자동으로 버려집니다. 기기 절전 설정에서 Run3D를 "제한 없음"으로 두면 화면이 꺼진 상태의 기록이 더 안정적입니다.
+- **저장한 GPX 위치** — 앱 문서 폴더의 `runs/run_yyyyMMdd_HHmm.gpx`. 저장 완료 창의 `GPX 공유`로 다른 앱에 내보낼 수 있습니다.
 - **APK 설치가 막힘** — 위 "출처를 알 수 없는 앱 설치" 허용 후 다시 시도하세요.

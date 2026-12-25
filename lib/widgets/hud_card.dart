@@ -12,6 +12,12 @@ class HudCard extends StatelessWidget {
   final String elevation;
   final String cadence;
   final String heartRate;
+  final String distanceLabel;
+  final String paceLabel;
+  final String elapsedLabel;
+  final String elevationLabel;
+  final String cadenceLabel;
+  final String heartRateLabel;
 
   const HudCard({
     super.key,
@@ -21,6 +27,12 @@ class HudCard extends StatelessWidget {
     required this.elevation,
     required this.cadence,
     required this.heartRate,
+    this.distanceLabel = '누적 거리',
+    this.paceLabel = '현재 페이스',
+    this.elapsedLabel = '경과 시간',
+    this.elevationLabel = '현재 고도',
+    this.cadenceLabel = '케이던스',
+    this.heartRateLabel = '심박',
   });
 
   @override
@@ -50,14 +62,14 @@ class HudCard extends StatelessWidget {
                 child: _Metric(
                   value: distance,
                   unit: 'km',
-                  label: '누적 거리',
+                  label: distanceLabel,
                 ),
               ),
               Expanded(
                 child: _Metric(
                   value: pace,
                   unit: '/km',
-                  label: '현재 페이스',
+                  label: paceLabel,
                   valueColor: AppColors.teal,
                 ),
               ),
@@ -65,7 +77,7 @@ class HudCard extends StatelessWidget {
                 child: _Metric(
                   value: elapsed,
                   unit: '',
-                  label: '경과 시간',
+                  label: elapsedLabel,
                 ),
               ),
             ],
@@ -78,16 +90,26 @@ class HudCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _Metric(value: elevation, unit: 'm', label: '현재 고도', compact: true),
+                child: _Metric(
+                  value: elevation,
+                  unit: 'm',
+                  label: elevationLabel,
+                  compact: true,
+                ),
               ),
               Expanded(
-                child: _Metric(value: cadence, unit: 'spm', label: '케이던스', compact: true),
+                child: _Metric(
+                  value: cadence,
+                  unit: 'spm',
+                  label: cadenceLabel,
+                  compact: true,
+                ),
               ),
               Expanded(
                 child: _Metric(
                   value: heartRate,
                   unit: 'bpm',
-                  label: '심박',
+                  label: heartRateLabel,
                   valueColor: AppColors.heart,
                   compact: true,
                 ),

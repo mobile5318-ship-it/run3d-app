@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'app_colors.dart';
 import 'models/health_session.dart';
@@ -11,6 +15,8 @@ import 'models/run_data.dart';
 import 'services/gpx_parser.dart';
 import 'services/health_connect_service.dart';
 import 'services/health_run_mapper.dart';
+import 'services/live_location_service.dart';
+import 'services/live_run_tracker.dart';
 import 'widgets/elevation_pace_chart.dart';
 import 'widgets/health_session_sheet.dart';
 import 'widgets/hud_card.dart';
@@ -53,6 +59,21 @@ class Run3DApp extends StatelessWidget {
   }
 }
 
+/// 실시간 러닝 화면 단계.
+enum LivePhase {
+  /// 일반 GPX · 헬스 커넥트 리플레이 모드.
+  inactive,
+
+  /// 실시간 러닝 화면에 들어왔지만 아직 시작하지 않음.
+  ready,
+
+  /// GPS 기록 중.
+  running,
+
+  /// 일시정지됨.
+  paused,
+}
+
 class RunScreen extends StatefulWidget {
   const RunScreen({super.key});
 
@@ -76,6 +97,17 @@ class _RunScreenState extends State<RunScreen> {
   final HealthConnectService _healthConnect = HealthConnectService();
   bool _rationaleDialogOpen = false;
 
+  // ── 실시간 러닝 상태 ──
+  final GlobalKey<Map3DViewState> _mapKey = GlobalKey<Map3DViewState>();
+  final LiveLocationService _liveLocation = LiveLocationService();
+  LiveRunTracker? _liveTracker;
+  LivePhase _livePhase = LivePhase.inactive;
+  StreamSubscription<Position>? _gpsSubscription;
+  Timer? _liveTimer;
+  RunData? _dataBeforeLive;
+  String? _lastSavedGpxPath;
+  bool _finishingLive = false;
+
   @override
   void initState() {
     super.initState();
@@ -94,6 +126,8 @@ class _RunScreenState extends State<RunScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _liveTimer?.cancel();
+    _gpsSubscription?.cancel();
     _healthConnect.setMethodCallHandler(null);
     super.dispose();
   }
@@ -520,11 +554,390 @@ class _RunScreenState extends State<RunScreen> {
     }
   }
 
+  // ───────────────────────── 실시간 러닝 ─────────────────────────
+
+  Future<void> _enterLiveMode() async {
+    if (_loading || _livePhase != LivePhase.inactive) return;
+    _timer?.cancel();
+    _dataBeforeLive = _data;
+    final tracker = LiveRunTracker();
+    setState(() {
+      _playing = false;
+      _livePhase = LivePhase.ready;
+      _liveTracker = tracker;
+      _data = null;
+      _lastSavedGpxPath = null;
+    });
+
+    // 지도를 라이브 추적 모드로 바꾼다. (JS startLiveTrack)
+    if (_mapKey.currentState != null) {
+      _mapKey.currentState!.startLiveTrack();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _mapKey.currentState?.startLiveTrack();
+      });
+    }
+  }
+
+  Future<void> _startOrResumeLive() async {
+    final tracker = _liveTracker;
+    if (tracker == null || _loading || _finishingLive) return;
+    if (_livePhase != LivePhase.ready && _livePhase != LivePhase.paused) return;
+
+    if (_livePhase == LivePhase.ready) {
+      setState(() => _loading = true);
+      final status = await _liveLocation.ensureReady();
+      if (!mounted) return;
+      setState(() => _loading = false);
+      if (status != LiveLocationStatus.ready) {
+        await _handleLocationStatus(status);
+        return;
+      }
+    }
+
+    final now = DateTime.now();
+    if (_livePhase == LivePhase.ready) {
+      tracker.start(now);
+    } else {
+      tracker.resume(now);
+    }
+    _subscribeGps();
+    _startLiveTicker();
+    if (!mounted) return;
+    setState(() => _livePhase = LivePhase.running);
+  }
+
+  Future<void> _handleLocationStatus(LiveLocationStatus status) async {
+    if (!mounted) return;
+    if (status == LiveLocationStatus.serviceDisabled) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => _DarkDialog(
+          icon: Icons.location_off_rounded,
+          title: '위치 서비스가 꺼져 있어요',
+          content: const Text(
+            '실시간 러닝을 기록하려면 기기의 위치 서비스(GPS)를 켜 주세요.',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            FilledButton(
+              style: _tealButtonStyle,
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                unawaited(_liveLocation.openLocationSettings());
+              },
+              child: const Text('위치 설정 열기'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (status == LiveLocationStatus.permissionDeniedForever) {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => _DarkDialog(
+          icon: Icons.location_disabled_rounded,
+          title: '위치 권한이 꺼져 있어요',
+          content: const Text(
+            '실시간 러닝은 위치 권한이 필요해요.\n'
+            '앱 설정 > 권한 > 위치에서 위치 접근을 허용해 주세요.',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            FilledButton(
+              style: _tealButtonStyle,
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                unawaited(_liveLocation.openAppSettings());
+              },
+              child: const Text('앱 설정 열기'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (status == LiveLocationStatus.permissionDenied) {
+      _showMessage('실시간 러닝을 시작하려면 위치 권한을 허용해 주세요.');
+      return;
+    }
+    _showMessage('위치 권한을 확인하지 못했어요. 다시 시도해 주세요.');
+  }
+
+  void _subscribeGps() {
+    _gpsSubscription?.cancel();
+    _gpsSubscription = _liveLocation.positionStream().listen(
+      _onPosition,
+      onError: (_) {
+        // 일시적인 GPS 오류는 다음 측정값이 들어올 때까지 기다린다.
+      },
+      cancelOnError: false,
+    );
+  }
+
+  void _onPosition(Position position) {
+    final tracker = _liveTracker;
+    if (tracker == null || _livePhase != LivePhase.running) return;
+
+    final result = tracker.addPosition(
+      LiveSample(
+        lat: position.latitude,
+        lon: position.longitude,
+        ele: position.altitude.isFinite ? position.altitude : 0,
+        accuracy: position.accuracy,
+        time: position.timestamp,
+        heading: position.heading.isFinite && position.heading >= 0 ? position.heading : null,
+        speed: position.speed.isFinite && position.speed >= 0 ? position.speed : null,
+      ),
+    );
+    if (!result.accepted) return;
+
+    final point = tracker.lastPoint;
+    if (point == null) return;
+    if (mounted) setState(() {});
+    _mapKey.currentState?.appendLivePoint(
+      lat: point.lat,
+      lng: point.lon,
+      bearing: tracker.currentBearing,
+      kmMarkers: tracker.kmMarkers,
+    );
+  }
+
+  void _startLiveTicker() {
+    _liveTimer?.cancel();
+    _liveTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted || _livePhase != LivePhase.running) return;
+      setState(() {});
+    });
+  }
+
+  Future<void> _pauseLive() async {
+    final tracker = _liveTracker;
+    if (tracker == null || _livePhase != LivePhase.running) return;
+    tracker.pause(DateTime.now());
+    await _gpsSubscription?.cancel();
+    _gpsSubscription = null;
+    _liveTimer?.cancel();
+    _liveTimer = null;
+    if (!mounted) return;
+    setState(() => _livePhase = LivePhase.paused);
+  }
+
+  Future<void> _finishLive() async {
+    final tracker = _liveTracker;
+    if (tracker == null || _finishingLive) return;
+    if (_livePhase != LivePhase.running && _livePhase != LivePhase.paused) return;
+
+    if (tracker.length < 2) {
+      _showMessage('기록된 GPS 지점이 부족해 GPX로 저장할 수 없어요. 조금 더 달린 뒤 저장해 주세요.');
+      return;
+    }
+
+    setState(() => _finishingLive = true);
+    if (_livePhase == LivePhase.running) {
+      tracker.pause(DateTime.now());
+    }
+    await _gpsSubscription?.cancel();
+    _gpsSubscription = null;
+    _liveTimer?.cancel();
+    _liveTimer = null;
+
+    try {
+      final start = tracker.startTime ?? DateTime.now();
+      final dir = await getApplicationDocumentsDirectory();
+      final runsDir = Directory('${dir.path}/runs');
+      await runsDir.create(recursive: true);
+      final file = File('${runsDir.path}/${LiveRunTracker.fileNameFor(start)}');
+      await file.writeAsString(tracker.buildGpx(), flush: true);
+
+      final runData = tracker.buildRunData();
+      _mapKey.currentState?.endLiveTrack();
+      if (!mounted) return;
+      setState(() {
+        _lastSavedGpxPath = file.path;
+        _livePhase = LivePhase.inactive;
+        _liveTracker = null;
+        _dataBeforeLive = null;
+      });
+
+      // 즉시 방금 기록으로 리플레이 모드 전환 + 재생 시작.
+      _setData(runData);
+      _togglePlay();
+      await _showSavedDialog(file.path, runData);
+    } on FileSystemException {
+      _showMessage('GPX 파일을 저장하지 못했어요.');
+      if (mounted) setState(() => _livePhase = LivePhase.paused);
+    } catch (_) {
+      _showMessage('GPX 저장에 실패했어요.');
+      if (mounted) setState(() => _livePhase = LivePhase.paused);
+    } finally {
+      if (mounted) setState(() => _finishingLive = false);
+    }
+  }
+
+  Future<void> _showSavedDialog(String path, RunData data) {
+    final fileName = path.split('/').last;
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => _DarkDialog(
+        icon: Icons.flag_rounded,
+        title: '러닝 저장 완료',
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'GPX 파일을 앱 문서 폴더에 저장했어요.\n'
+              '3D 리플레이로 바로 전환했습니다.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF111923),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.cardBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'runs/$fileName',
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${(data.totalDistance / 1000.0).toStringAsFixed(2)} km · '
+                    '${RunData.formatDuration(data.totalElapsed)} · ${data.points.length}개 지점',
+                    style: const TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('닫기', style: TextStyle(color: AppColors.textSecondary)),
+          ),
+          FilledButton.icon(
+            style: _tealButtonStyle,
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              unawaited(_shareGpx(path));
+            },
+            icon: const Icon(Icons.ios_share_rounded, size: 16),
+            label: const Text('GPX 공유'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _shareGpx([String? path]) async {
+    final target = path ?? _lastSavedGpxPath;
+    if (target == null) return;
+    final file = File(target);
+    if (!await file.exists()) {
+      _showMessage('공유할 GPX 파일을 찾지 못했어요.');
+      return;
+    }
+    try {
+      final name = target.split('/').last;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(target, mimeType: 'application/gpx+xml', name: name)],
+          subject: 'Run3D 러닝 기록 ($name)',
+          text: 'Run3D로 기록한 실시간 러닝 GPX 파일이에요.',
+          title: 'Run3D GPX 공유',
+        ),
+      );
+    } catch (_) {
+      _showMessage('GPX 공유 화면을 열지 못했어요.');
+    }
+  }
+
+  Future<void> _exitLiveMode() async {
+    if (_livePhase == LivePhase.inactive || _finishingLive) return;
+    final tracker = _liveTracker;
+    if (tracker != null && tracker.length > 0) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => _DarkDialog(
+          icon: Icons.close_rounded,
+          title: '실시간 러닝을 종료할까요?',
+          content: const Text(
+            '지금까지 기록한 내용은 저장되지 않아요.',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('계속 달리기', style: TextStyle(color: AppColors.textSecondary)),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.heart,
+                foregroundColor: const Color(0xFF14060A),
+                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('종료'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    if (_livePhase == LivePhase.running) {
+      tracker?.pause(DateTime.now());
+    }
+    await _gpsSubscription?.cancel();
+    _gpsSubscription = null;
+    _liveTimer?.cancel();
+    _liveTimer = null;
+    _mapKey.currentState?.endLiveTrack();
+    if (!mounted) return;
+    setState(() {
+      _livePhase = LivePhase.inactive;
+      _liveTracker = null;
+    });
+    final previous = _dataBeforeLive;
+    _dataBeforeLive = null;
+    if (previous != null) {
+      _setData(previous);
+    } else {
+      await _loadSample();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final data = _data;
+    final isLive = _livePhase != LivePhase.inactive;
+    final data = isLive ? null : _data;
     final index = data == null ? 0 : _index.clamp(0, data.length - 1);
     final point = data == null ? null : data.points[index];
+    final tracker = _liveTracker;
+    final liveData = isLive && tracker != null && tracker.length > 0 ? tracker.buildRunData() : null;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -533,20 +946,23 @@ class _RunScreenState extends State<RunScreen> {
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
           child: Column(
             children: [
-              _buildHeader(data),
+              isLive ? _buildLiveHeader(tracker) : _buildHeader(data),
               const SizedBox(height: 8),
-              HudCard(
-                distance: data == null
-                    ? '0.00'
-                    : (data.distances[index] / 1000.0).toStringAsFixed(2),
-                pace: data == null ? '0:00' : RunData.formatPace(data.paces[index]),
-                elapsed: data == null
-                    ? '0:00'
-                    : RunData.formatDuration(data.elapsed[index]),
-                elevation: point == null ? '0' : point.ele.round().toString(),
-                cadence: point == null ? '0' : (point.cadence ?? 0).toString(),
-                heartRate: point == null ? '0' : (point.hr ?? 0).toString(),
-              ),
+              if (isLive)
+                _buildLiveHud(tracker)
+              else
+                HudCard(
+                  distance: data == null
+                      ? '0.00'
+                      : (data.distances[index] / 1000.0).toStringAsFixed(2),
+                  pace: data == null ? '0:00' : RunData.formatPace(data.paces[index]),
+                  elapsed: data == null
+                      ? '0:00'
+                      : RunData.formatDuration(data.elapsed[index]),
+                  elevation: point == null ? '0' : point.ele.round().toString(),
+                  cadence: point == null ? '0' : (point.cadence ?? 0).toString(),
+                  heartRate: point == null ? '0' : (point.hr ?? 0).toString(),
+                ),
               const SizedBox(height: 10),
               Expanded(
                 child: Column(
@@ -556,24 +972,181 @@ class _RunScreenState extends State<RunScreen> {
                         borderRadius: const BorderRadius.vertical(
                           top: Radius.circular(18),
                         ),
-                        child: Map3DView(data: data, index: index),
+                        child: Map3DView(key: _mapKey, data: data, index: index),
                       ),
                     ),
                     SizedBox(
                       height: 152,
-                      child: data == null
-                          ? const _ChartPlaceholder()
-                          : ElevationPaceChart(data: data, index: index),
+                      child: liveData != null
+                          ? ElevationPaceChart(data: liveData, index: liveData.length - 1)
+                          : (data == null
+                              ? _ChartPlaceholder(
+                                  text: isLive ? 'GPS 신호를 기다리는 중...' : '그래프를 준비하고 있습니다...',
+                                )
+                              : ElevationPaceChart(data: data, index: index)),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 8),
-              _buildControls(),
+              isLive ? _buildLiveControls() : _buildControls(),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildLiveHeader(LiveRunTracker? tracker) {
+    final phase = _livePhase;
+    final String status;
+    if (phase == LivePhase.ready) {
+      status = '시작을 누르면 기록을 시작합니다';
+    } else if (phase == LivePhase.paused) {
+      status = '일시정지됨';
+    } else if (tracker == null || tracker.isEmpty) {
+      status = 'GPS 신호를 기다리는 중...';
+    } else {
+      status = '기록 중';
+    }
+    final running = phase == LivePhase.running;
+    return SizedBox(
+      height: 24,
+      child: Row(
+        children: [
+          Semantics(
+            label: '● LIVE',
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: running ? AppColors.heart : AppColors.textMuted,
+                shape: BoxShape.circle,
+                boxShadow: running
+                    ? [
+                        BoxShadow(
+                          color: AppColors.heart.withValues(alpha: 0.7),
+                          blurRadius: 6,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              ),
+            ),
+          ),
+          const SizedBox(width: 7),
+          const Text(
+            'LIVE · 실시간 러닝',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.only(left: 6),
+              child: SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.8,
+                  color: AppColors.teal,
+                ),
+              ),
+            ),
+          Semantics(
+            button: true,
+            label: '실시간 러닝 종료',
+            child: InkResponse(
+              onTap: _finishingLive ? null : _exitLiveMode,
+              radius: 18,
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 19,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveHud(LiveRunTracker? tracker) {
+    final hasPoint = tracker != null && tracker.lastPoint != null;
+    final distanceKm = tracker == null ? 0.0 : tracker.totalDistance / 1000.0;
+    final pace = tracker?.currentPace;
+    final elapsed = tracker == null || _livePhase == LivePhase.ready
+        ? 0.0
+        : tracker.elapsedAt(DateTime.now());
+    return HudCard(
+      distance: distanceKm.toStringAsFixed(2),
+      pace: pace == null ? '--' : RunData.formatPace(pace),
+      elapsed: RunData.formatDuration(elapsed),
+      elevation: hasPoint ? tracker.lastPoint!.ele.round().toString() : '--',
+      cadence: '--',
+      heartRate: '--',
+      distanceLabel: '실시간 거리',
+      paceLabel: '최근 15초 페이스',
+      elapsedLabel: '경과 시간',
+      elevationLabel: '현재 고도',
+      cadenceLabel: '케이던스',
+      heartRateLabel: '심박',
+    );
+  }
+
+  Widget _buildLiveControls() {
+    final ready = _livePhase == LivePhase.ready;
+    final running = _livePhase == LivePhase.running;
+    final paused = _livePhase == LivePhase.paused;
+    final busy = _loading || _finishingLive;
+    return Row(
+      children: [
+        Expanded(
+          child: _ActionButton(
+            icon: Icons.play_arrow_rounded,
+            label: '시작',
+            onTap: (!busy && (ready || paused)) ? _startOrResumeLive : null,
+            filled: true,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _ActionButton(
+            icon: Icons.pause_rounded,
+            label: '일시정지',
+            onTap: (!busy && running) ? _pauseLive : null,
+            filled: false,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _ActionButton(
+            icon: Icons.flag_rounded,
+            label: '완주·저장',
+            onTap: (!busy && (running || paused)) ? _finishLive : null,
+            filled: true,
+          ),
+        ),
+      ],
     );
   }
 
@@ -607,6 +1180,26 @@ class _RunScreenState extends State<RunScreen> {
               ),
             ),
           ),
+          if (_lastSavedGpxPath != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Semantics(
+                button: true,
+                label: 'GPX 공유',
+                child: InkResponse(
+                  onTap: () => _shareGpx(),
+                  radius: 18,
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.ios_share_rounded,
+                      size: 18,
+                      color: AppColors.teal,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_loading)
             const Padding(
               padding: EdgeInsets.only(left: 8),
@@ -668,7 +1261,7 @@ class _RunScreenState extends State<RunScreen> {
                 filled: false,
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
             Expanded(
               child: _ActionButton(
                 icon: Icons.health_and_safety_rounded,
@@ -677,13 +1270,22 @@ class _RunScreenState extends State<RunScreen> {
                 filled: false,
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _ActionButton(
+                icon: Icons.sensors_rounded,
+                label: '실시간 러닝',
+                onTap: _loading ? null : _enterLiveMode,
+                filled: true,
+              ),
+            ),
+            const SizedBox(width: 6),
             Expanded(
               child: _ActionButton(
                 icon: Icons.directions_run_rounded,
-                label: '샘플 러닝 테스트',
+                label: '샘플',
                 onTap: _loading ? null : _loadSample,
-                filled: true,
+                filled: false,
               ),
             ),
           ],
@@ -694,7 +1296,10 @@ class _RunScreenState extends State<RunScreen> {
 }
 
 class _ChartPlaceholder extends StatelessWidget {
-  const _ChartPlaceholder();
+  final String text;
+
+  const _ChartPlaceholder({this.text = '그래프를 준비하고 있습니다...'});
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -707,9 +1312,9 @@ class _ChartPlaceholder extends StatelessWidget {
         ),
       ),
       alignment: Alignment.center,
-      child: const Text(
-        '그래프를 준비하고 있습니다...',
-        style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+      child: Text(
+        text,
+        style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
       ),
     );
   }
