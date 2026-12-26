@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:run3d/services/gpx_parser.dart';
 import 'package:run3d/services/live_run_tracker.dart';
 
-/// 위도 1도에 해당하는 거리(m). (Run3D haversine의 지구 반지름 6371000m 기준)
+/// 위도 1도에 해당하는 거리(m). (SparkRun haversine의 지구 반지름 6371000m 기준)
 const double _metersPerDegreeLat = 6371000.0 * 3.141592653589793 / 180.0;
 
 double _latAt(double metersNorth) => 36.0500 + metersNorth / _metersPerDegreeLat;
@@ -397,7 +397,7 @@ void main() {
       expect(data.length, 5);
       expect(data.totalDistance, closeTo(12.0, 0.05));
       expect(data.totalElapsed, closeTo(4.0, 0.001));
-      expect(data.device, 'Run3D');
+      expect(data.device, 'SparkRun');
       expect(data.title, '2026.12.25 실시간 러닝');
       expect(data.points.last.ele, 14.0);
       expect(data.startTime, t0);
@@ -418,7 +418,7 @@ void main() {
       final gpx = tracker.buildGpx();
       expect(gpx, contains('version="1.1"'));
       expect(gpx, contains('xmlns="http://www.topografix.com/GPX/1/1"'));
-      expect(gpx, contains('creator="Run3D"'));
+      expect(gpx, contains('creator="SparkRun"'));
       expect(gpx, contains('<trkpt lat="'));
       expect(gpx, contains('<ele>20.0</ele>'));
       expect(gpx, contains('>2026.12.25 실시간 러닝<'));
@@ -426,7 +426,7 @@ void main() {
       final parsed = GpxParser.parse(gpx, fileName: 'run_20261225_0630.gpx');
       expect(parsed.length, 4);
       expect(parsed.title, '2026.12.25 실시간 러닝');
-      expect(parsed.device, 'Run3D');
+      expect(parsed.device, 'SparkRun');
       expect(parsed.totalDistance, closeTo(tracker.totalDistance, 0.05));
       expect(parsed.totalElapsed, closeTo(6.0, 0.001));
       expect(parsed.points.first.lat, closeTo(_latAt(0), 1e-6));

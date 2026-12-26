@@ -69,7 +69,7 @@ void main() {
   });
 
   group('공유 카드 미리보기 위젯', () {
-    testWidgets('기본 배경 위에 큰 거리 · 페이스 · 시간 · 날짜 · 제목 · Run3D 워터마크를 그린다',
+    testWidgets('기본 배경 위에 큰 거리 · 페이스 · 시간 · 날짜 · 제목 · SparkRun 워터마크를 그린다',
         (tester) async {
       _usePhoneSize(tester);
       await tester.pumpWidget(
@@ -90,8 +90,8 @@ void main() {
       expect(find.text('25:00'), findsOneWidget);
       expect(find.text('2026. 12. 25.'), findsOneWidget);
       expect(find.text('금요일 아침 러닝'), findsOneWidget);
-      expect(find.text('RUN3D · 3D RUNNING TRACKER'), findsOneWidget);
-      expect(find.text('Run3D'), findsOneWidget);
+      expect(find.text('SPARKRUN · 3D RUNNING TRACKER'), findsOneWidget);
+      expect(find.text('SparkRun'), findsOneWidget);
     });
 
     testWidgets('앨범 사진 바이트가 있으면 기본 배경 대신 사진을 배경으로 그린다', (tester) async {

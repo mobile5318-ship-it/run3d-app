@@ -65,7 +65,7 @@ class Run3DApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Run3D',
+      title: 'SparkRun',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
@@ -666,7 +666,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
           title: '헬스 커넥트 권한이 필요해요',
           message:
               '운동 기록을 불러오려면 헬스 커넥트에서 운동 세션 · GPS 경로 · 심박 · 속도 · 거리 읽기 권한을 허용해 주세요.\n'
-              '권한은 헬스 커넥트 앱 > 내 건강 앱 > Run3D에서 언제든 바꿀 수 있습니다.',
+              '권한은 헬스 커넥트 앱 > 내 건강 앱 > SparkRun에서 언제든 바꿀 수 있습니다.',
         );
         return;
       }
@@ -774,8 +774,8 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
                 icon: Icons.speed_rounded, text: '속도 · 거리: 페이스 · 누적 거리'),
             SizedBox(height: 12),
             Text(
-              'Run3D는 선택한 운동을 기기 안에서만 3D 지도로 보여 주며, 어떤 기록도 외부로 전송하거나 저장하지 않습니다.\n'
-              '권한은 헬스 커넥트 앱 > 내 건강 앱 > Run3D에서 언제든 바꿀 수 있습니다.',
+              'SparkRun은 선택한 운동을 기기 안에서만 3D 지도로 보여 주며, 어떤 기록도 외부로 전송하거나 저장하지 않습니다.\n'
+              '권한은 헬스 커넥트 앱 > 내 건강 앱 > SparkRun에서 언제든 바꿀 수 있습니다.',
               style: TextStyle(
                   color: AppColors.textSecondary, fontSize: 12.5, height: 1.45),
             ),
@@ -1433,9 +1433,9 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(target, mimeType: 'application/gpx+xml', name: name)],
-          subject: 'Run3D 러닝 기록 ($name)',
-          text: 'Run3D로 기록한 실시간 러닝 GPX 파일이에요.',
-          title: 'Run3D GPX 공유',
+          subject: 'SparkRun 러닝 기록 ($name)',
+          text: 'SparkRun으로 기록한 실시간 러닝 GPX 파일이에요.',
+          title: 'SparkRun GPX 공유',
         ),
       );
     } catch (_) {
@@ -1845,7 +1845,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
 
   Widget _buildHeader(RunData? data) {
     final text =
-        data == null ? 'GPX 러닝 기록 · Run3D' : '${data.title} · ${data.device}';
+        data == null ? 'GPX 러닝 기록 · SparkRun' : '${data.title} · ${data.device}';
     return SizedBox(
       height: 24,
       child: Row(

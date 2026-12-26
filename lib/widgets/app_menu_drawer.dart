@@ -30,7 +30,7 @@ class AppMenuDrawer extends StatelessWidget {
     required this.onHealthConnect,
     required this.onLoadSample,
     required this.onVoiceStatus,
-    this.versionLabel = 'v1.6.0',
+    this.versionLabel = 'v1.8.0',
   });
 
   @override
@@ -62,15 +62,15 @@ class AppMenuDrawer extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
               child: Row(
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppColors.teal.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(11),
+                  // v1.8.0: SparkRun 로고 (Speed Flame 아이콘).
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Image.asset(
+                      'assets/sparkrun_logo.png',
+                      width: 38,
+                      height: 38,
+                      fit: BoxFit.cover,
                     ),
-                    child: const Icon(Icons.directions_run_rounded,
-                        color: AppColors.teal, size: 22),
                   ),
                   const SizedBox(width: 11),
                   const Expanded(
@@ -78,7 +78,7 @@ class AppMenuDrawer extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Run3D',
+                          'SparkRun',
                           style: TextStyle(
                             color: AppColors.textPrimary,
                             fontSize: 19,

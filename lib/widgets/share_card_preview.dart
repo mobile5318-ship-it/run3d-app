@@ -8,7 +8,7 @@ import '../services/share_card_summary.dart';
 /// 완주 기록 공유 카드 미리보기 (나이키 런 클럽 스타일 · v1.7.0).
 ///
 /// 앨범에서 고른 사진([backgroundBytes]) 또는 기본 다크/그라데이션 배경 위에
-/// 큰 거리(km) · 페이스 · 시간 · 날짜 · 제목 · Run3D 워터마크를 얹는다.
+/// 큰 거리(km) · 페이스 · 시간 · 날짜 · 제목 · SparkRun 워터마크를 얹는다.
 /// [RepaintBoundary] 로 감싸 고화질 PNG(1080×1350)로 렌더링한다.
 class ShareCardPreview extends StatelessWidget {
   /// 카드 논리 크기(px). 3배 렌더링 시 1080×1350 PNG.
@@ -83,7 +83,7 @@ class ShareCardPreview extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       const Text(
-                        'Run3D',
+                        'SparkRun',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 17,
@@ -188,14 +188,21 @@ class ShareCardPreview extends StatelessWidget {
                       Icon(Icons.speed_rounded,
                           size: 13, color: Color(0xB3FFFFFF)),
                       SizedBox(width: 5),
-                      Text(
-                        'RUN3D · 3D RUNNING TRACKER',
-                        key: ValueKey('share-card-watermark'),
-                        style: TextStyle(
-                          color: Color(0xB3FFFFFF),
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.3,
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'SPARKRUN · 3D RUNNING TRACKER',
+                            key: ValueKey('share-card-watermark'),
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: Color(0xB3FFFFFF),
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.3,
+                            ),
+                          ),
                         ),
                       ),
                     ],

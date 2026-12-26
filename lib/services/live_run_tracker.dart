@@ -484,7 +484,7 @@ class LiveRunTracker {
   }
 
   /// 지금까지의 기록으로 [RunData]를 만든다. (리플레이 전환용)
-  RunData buildRunData({String? title, String device = 'Run3D'}) {
+  RunData buildRunData({String? title, String device = 'SparkRun'}) {
     return RunData(
       title: title ?? defaultTitle(),
       device: device,
@@ -515,9 +515,9 @@ class LiveRunTracker {
   }
 
   /// 지금까지의 기록을 GPX 1.1 문자열로 만든다.
-  String buildGpx({String? title, String device = 'Run3D'}) {
+  String buildGpx({String? title, String device = 'SparkRun'}) {
     final name = title ?? defaultTitle();
-    final creator = device.trim().isEmpty ? 'Run3D' : device.trim();
+    final creator = device.trim().isEmpty ? 'SparkRun' : device.trim();
     const gpxNs = 'http://www.topografix.com/GPX/1/1';
     const xsiNs = 'http://www.w3.org/2001/XMLSchema-instance';
 

@@ -124,7 +124,7 @@ class LiveStartScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Run3D',
+                'SparkRun',
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 20,

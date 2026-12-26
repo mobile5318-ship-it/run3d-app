@@ -56,5 +56,5 @@ class ShareCardSummary {
 
   /// SNS 공유 시 함께 보낼 한 줄 텍스트.
   String shareText() =>
-      'Run3D 러닝 기록 · $kmText $kmUnit · $durationText · 평균 페이스 $paceText/km';
+      'SparkRun 러닝 기록 · $kmText $kmUnit · $durationText · 평균 페이스 $paceText/km';
 }

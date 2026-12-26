@@ -74,8 +74,8 @@ class _ShareCardScreenState extends State<ShareCardScreen> {
       ShareParams(
         files: [file],
         text: text,
-        subject: 'Run3D 러닝 기록 공유',
-        title: 'Run3D 공유하기',
+        subject: 'SparkRun 러닝 기록 공유',
+        title: 'SparkRun 공유하기',
       ),
     );
   }

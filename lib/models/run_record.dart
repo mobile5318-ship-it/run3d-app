@@ -215,7 +215,7 @@ class RunRecord {
         title: (titleRaw is String && titleRaw.trim().isNotEmpty)
             ? titleRaw.trim()
             : defaultTitleFor(startTime ?? createdAt),
-        device: deviceRaw is String && deviceRaw.isNotEmpty ? deviceRaw : 'Run3D',
+        device: deviceRaw is String && deviceRaw.isNotEmpty ? deviceRaw : 'SparkRun',
         createdAt: createdAt,
         startTime: startTime,
         distanceMeters: distance,

@@ -16,7 +16,7 @@ RunRecord summaryRecord({
   return RunRecord(
     id: id,
     title: title ?? RunRecord.defaultTitleFor(time),
-    device: 'Run3D',
+    device: 'SparkRun',
     createdAt: time.add(const Duration(minutes: 5)),
     startTime: time,
     distanceMeters: km * 1000,
@@ -33,7 +33,7 @@ RunData makeRunData({
   double km = 1.0,
   double seconds = 360,
   String title = '테스트 러닝',
-  String device = 'Run3D',
+  String device = 'SparkRun',
   double baseEle = 10.0,
   bool risingElevation = false,
 }) {

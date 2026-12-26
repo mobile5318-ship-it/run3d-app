@@ -96,7 +96,7 @@ void main() {
       // 좌측 상단 ≡ 메뉴 버튼과 제목.
       expect(find.byKey(const ValueKey('menu-button')), findsOneWidget);
       expect(find.bySemanticsLabel('메뉴 열기'), findsOneWidget);
-      expect(find.text('Run3D'), findsOneWidget);
+      expect(find.text('SparkRun'), findsOneWidget);
 
       final harness = tester
           .state<_StartScreenHarnessState>(find.byType(_StartScreenHarness));

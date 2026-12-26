@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:run3d/services/live_run_tracker.dart';
 import 'package:run3d/services/run_coach.dart';
 
-/// 위도 1도에 해당하는 거리(m). (Run3D haversine의 지구 반지름 6371000m 기준)
+/// 위도 1도에 해당하는 거리(m). (SparkRun haversine의 지구 반지름 6371000m 기준)
 const double _metersPerDegreeLat = 6371000.0 * 3.141592653589793 / 180.0;
 
 double _latAt(double metersNorth) =>

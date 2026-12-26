@@ -1,4 +1,11 @@
-# Run3D 업데이트 백로그 (실기기 피드백)
+# SparkRun 업데이트 백로그 (실기기 피드백)
+
+## v1.8.0+9 (2026-12-26) — SparkRun 리브랜딩 · Speed Flame 아이콘
+
+- 앱 이름을 **Run3D → SparkRun** 으로 변경 (`AndroidManifest.xml` `android:label`, 앱 타이틀 · 메뉴 · 시작 화면 헤더 · 공유 카드 워터마크 · 공유 문구 · 알림 제목 · GPX creator 기본값).
+- 앱 아이콘을 **Speed Flame**(`downloads/sparkrun_icon_1.png`)으로 교체: 레거시 `mipmap-*/ic_launcher.png` 5종 + 적응형 아이콘(`mipmap-anydpi-v26/ic_launcher.xml`, 배경 `#0B0F17`, 포그라운드 `ic_launcher_foreground.png` 5종, 안전 영역 66dp 안에 불꽃이 들어오도록 여백 조정).
+- `≡` 메뉴 상단 아이콘을 SparkRun 로고(`assets/sparkrun_logo.png`)로 교체, 메뉴 버전 표기 기본값 `v1.8.0`.
+- `applicationId` · Kotlin 패키지(`com.run3d.run3d`) · 저장소 경로는 호환성을 위해 유지.
 
 ## v1.7.0+8 (2026-12-25) — 공유 카드 · 앨범 권한 · 나가기 버튼 · 3초 롱프레스 · 음성 안내
 
@@ -21,7 +28,7 @@
 
 ### 5. 완주 기록 SNS 공유 카드 (나이키 런 클럽 스타일)
 - `ActivityDetailScreen`과 완주 저장 완료 다이얼로그에 **`공유하기`** 버튼 추가.
-- `ShareCardScreen` · `ShareCardPreview`: 앨범(갤러리)에서 고른 사진(`image_picker`) 또는 기본 다크 그라데이션 배경 위에 큰 거리(km) · 평균 페이스 · 시간 · 날짜 · 제목 · 칼로리 · Run3D 워터마크를 얹은 카드를 미리 보여 준다.
+- `ShareCardScreen` · `ShareCardPreview`: 앨범(갤러리)에서 고른 사진(`image_picker`) 또는 기본 다크 그라데이션 배경 위에 큰 거리(km) · 평균 페이스 · 시간 · 날짜 · 제목 · 칼로리 · SparkRun 워터마크를 얹은 카드를 미리 보여 준다.
 - `ShareCardExporter`: `RepaintBoundary` 로 3배(1080×1350) 고화질 PNG 렌더링 → 앱 문서 폴더 `share_cards/`에 저장 → `share_plus` Android 시스템 공유 시트(인스타그램 · 카카오톡 등)로 전달.
 - `AndroidManifest.xml`: `READ_MEDIA_IMAGES` + `READ_EXTERNAL_STORAGE`(maxSdkVersion 32) 권한 명시. `pubspec.yaml`: `image_picker` 추가.
 

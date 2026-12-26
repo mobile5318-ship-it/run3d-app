@@ -1,7 +1,7 @@
 name: run3d
-description: "GPX 러닝 기록을 3D 위성 지도에서 재생하는 무료 러닝 기록 뷰어 (Run3D)"
+description: "GPX 러닝 기록을 3D 위성 지도에서 재생하는 무료 러닝 기록 뷰어 (SparkRun)"
 publish_to: 'none'
-version: 1.7.0+8
+version: 1.8.0+9
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -29,4 +29,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/map.html
+    - assets/sparkrun_logo.png
     - assets/sample_run.gpx

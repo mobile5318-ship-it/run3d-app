@@ -28,7 +28,7 @@ class LiveLocationService {
   /// Android 14+ 포그라운드 위치 서비스 알림 설정.
   static const ForegroundNotificationConfig foregroundConfig =
       ForegroundNotificationConfig(
-    notificationTitle: 'Run3D 실시간 러닝',
+    notificationTitle: 'SparkRun 실시간 러닝',
     notificationText: '러닝 경로를 기록하고 있어요',
     notificationChannelName: '실시간 러닝 추적',
     notificationIcon: AndroidResource(name: 'ic_launcher', defType: 'mipmap'),

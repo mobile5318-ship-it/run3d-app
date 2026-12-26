@@ -72,7 +72,7 @@ void main() {
       expect(restored, isNotNull);
       expect(restored!.id, record.id);
       expect(restored.title, '아침 한강 러닝');
-      expect(restored.device, 'Run3D');
+      expect(restored.device, 'SparkRun');
       expect(restored.startTime, start);
       expect(restored.createdAt, start.add(const Duration(minutes: 2)));
       expect(restored.distanceMeters, closeTo(record.distanceMeters, 0.001));
