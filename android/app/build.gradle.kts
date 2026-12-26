@@ -52,4 +52,6 @@ flutter {
 dependencies {
     // Android Health Connect 정식 클라이언트 (최신 안정 버전 1.1.0)
     implementation("androidx.health.connect:connect-client:1.1.0")
+    // v1.9.0: 갤럭시 워치(Wear OS) 컴패니언 앱과 Data Layer(DataClient · MessageClient) 통신
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
 }

@@ -1,7 +1,7 @@
 name: run3d
 description: "GPX 러닝 기록을 3D 위성 지도에서 재생하는 무료 러닝 기록 뷰어 (SparkRun)"
 publish_to: 'none'
-version: 1.8.0+9
+version: 1.9.0+10
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

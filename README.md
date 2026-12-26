@@ -7,7 +7,9 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 ## 화면 구성
 
 0. **시작 화면 (v1.6.0 슬림 홈 · 앱 첫 진입)** — 나이키 런 스타일. 좌측 상단 **`≡` 햄버거 메뉴**, 제목, **현재 위치 지도**(미리보기: 수신 전 주황/회색 → 수신 후 녹색 마커), **러닝 모드**(① `목표 설정`(거리 km · 시간 분 스테퍼) ② `자유 러닝`), 큰 **`START` / `바로 시작`** 버튼만 남겼습니다. 음성 안내 상태 배지 · `GPX 불러오기` · `헬스 커넥트` · `샘플 보기` 는 모두 **`≡` 메뉴** 안에 있습니다.
-   - **`≡` 메뉴 (v1.6.0)** — 🏃 러닝 시작(홈) · 📊 활동 · 🏆 챌린지 · 📥 GPX 불러오기 · ❤️ 헬스 커넥트 · 🗺️ 샘플 보기 · 🔊 음성 안내 상태(선택된 보이스 · 엔진 · 미디어 볼륨 · 오류 진단).
+   - **`≡` 메뉴 (v1.6.0 → v1.9.0)** — 🏃 러닝 시작(홈) · 📊 활동 · 🏆 챌린지 · 🤝 **함께 달리기(목표 공유)** · ⌚ **갤럭시 워치 연동** · 📥 GPX 불러오기 · ❤️ 헬스 커넥트 · 🗺️ 샘플 보기. v1.9.0에서 `음성 안내 상태` 타일은 숨겼습니다(음성 코치는 그대로 동작).
+   - **🤝 함께 달리기 (v1.9.0)** — 로그인 없이 익명 프로필(닉네임)과 6자리 방 코드(`RUN-XXXX`)로 방을 만들거나 참여해, 이번 주 · 이번 달 목표(km) 대비 달성률 프로그레스 바 · 누적 km · 횟수 · 최근 완주를 친구와 실시간으로 봅니다. 친구에게 **👏 응원하기** 카운터, 초대 코드 복사 · 초대 문구 공유, 목표 수정, 방 나가기. 내 활동 기록에서 주간(월요일 시작) · 월간 누적을 자동 계산해 화면 진입 · 10초 새로고침 · 완주·저장 직후에 동기화합니다.
+   - **⌚ 갤럭시 워치 연동 (v1.9.0)** — 연결된 워치 확인, 폰↔워치 실시간 동기화 상태(마지막 전송 · 워치 명령 · 워치 심박수), 헬스 커넥트 자동 동기화 안내. 러닝 중에는 폰의 시간 · 거리 · 페이스 · 심박수를 워치로 보내고, 워치의 시작 · 일시정지 · 재개 · 종료 명령을 폰이 받아 실행합니다.
    - **📊 활동 (v1.6.0)** — **주 / 월 / 년 / 전체** 기간 전환, 기간 선택(`2026년 12월`), 큰 총 거리(km), 러닝 횟수 · 평균 페이스 · 총 시간, 일별/월별 막대 그래프, 최근 활동 목록. 활동을 탭하면 상세 기록(날짜·시간, 제목 수정, 큰 거리, 페이스 · 시간 · 칼로리 추정 · 고도 상승, 1km 구간 기록, **`3D 지도로 재생`**)을 보여 줍니다. 완주·저장한 러닝은 `activity/run_history.json` 에 자동 누적 저장되고, GPX · 헬스 커넥트 기록도 재생 화면의 북마크 버튼으로 `내 활동에 저장` 할 수 있습니다.
    - **🏆 챌린지 (v1.6.0)** — 주간 5K/10K/15K · 월간 25K/30K/100K · 첫 러닝/3일·7일 연속 러닝 퀘스트의 진행률 · 남은 거리 · 남은 일수를 보여 주고, 달성하면 **`스탬프 획득!`** 축하 연출과 함께 스탬프 도장이 **내 스탬프함**에 쌓입니다(`activity/challenges.json`).
    - **여성 아나운서 보이스 (v1.6.0)** — 한국어 여성 보이스(`female`, `woman`, `ko-kr-x-ism`, `ko-kr-x-koc`, `kr-f`, `yuna`, `seoyeon` 등 키워드 + 로컬 · 고품질 점수)를 우선 선택하고, 기본 보이스여도 피치 1.08 · 말하기 속도 0.98 을 적용합니다.
@@ -91,6 +93,8 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 - **인터넷 연결 필요**: 위성 지도 타일(Esri World Imagery)과 MapLibre GL JS(CDN)를 불러옵니다. 오프라인이면 지도 대신 안내 문구가 표시되고, GPX 파싱·그래프는 그대로 동작합니다.
 - **권한**: 인터넷 · 네트워크 상태 확인, 헬스 커넥트는 사용자가 `헬스 커넥트` 버튼으로 불러올 때만 읽기 권한(운동 세션 · GPS 경로 · 심박 · 속도 · 거리)을 요청합니다. 위치 권한(`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`)과 알림 권한(`POST_NOTIFICATIONS`)은 시작 화면의 GPS 카드를 탭하거나 `START`를 누를 때만 요청하며, 화면이 꺼져도 측정을 유지하는 포그라운드 위치 서비스(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `WAKE_LOCK`)를 사용합니다. 기기의 TTS 엔진 검색을 위해 `android.intent.action.TTS_SERVICE` 와 `com.google.android.tts` · `com.samsung.SMT` 패키지를 `<queries>` 로 선언합니다.
 - **개인정보**: GPX 파일·헬스 커넥트 기록·실시간 GPS 기록은 기기 밖으로 전송·저장되지 않으며, 저장한 GPX는 앱 문서 폴더의 `runs/`에만 남습니다. 다만 실시간 러닝을 시작하면(카운트다운 후) 날씨 안내를 위해 현재 위도·경도만 Open-Meteo(`api.open-meteo.com`, `air-quality-api.open-meteo.com`)에 전송합니다. 헬스 커넥트 권한 화면의 '개인정보 처리방침' 링크로 앱의 권한 안내 화면이 열립니다.
+- **함께 달리기(목표 공유, v1.9.0)**: 방을 만들거나 참여하면 **닉네임 · 주간/월간 목표 · 누적 거리 · 횟수 · 최근 완주 시각 · 응원 수**가 Firebase Realtime Database(`seungyong-studio-default-rtdb.firebaseio.com/sparkrun_rooms/{방코드}`)에 저장되어 같은 방 사람이 읽을 수 있습니다. 로그인 · 실명 없이 익명 `memberId` 로만 구분하며, 위치 · 경로는 올라가지 않습니다. 방에서 나가면 내 항목이 삭제됩니다.
+- **갤럭시 워치 연동(v1.9.0)**: 폰과 워치 사이의 러닝 상태 · 명령 · 심박수는 Google Wear OS Data Layer(Bluetooth/Wi-Fi 로 연결된 두 기기 사이)로만 오가며 외부 서버에 저장하지 않습니다.
 
 ## 기술 스택
 
@@ -107,6 +111,8 @@ GPX 러닝 기록과 **Android 헬스 커넥트** 운동 기록(삼성 헬스 ·
 | 날짜 | `intl` |
 | Android | `minSdk 26` (Android 8.0), `compileSdk = flutter.compileSdkVersion` (36), Java 17 |
 | 헬스 커넥트 | `androidx.health.connect:connect-client:1.1.0` + Kotlin `MethodChannel` (Java/Kotlin 네이티브) |
+| 목표 공유 (v1.9.0) | Firebase Realtime Database REST(`sparkrun_rooms/{roomCode}`) · `dart:io HttpClient` · 익명 memberId(로컬 UUID) · `share_plus` |
+| 갤럭시 워치 (v1.9.0) | `com.google.android.gms:play-services-wearable:20.0.1` (DataClient · MessageClient · WearableListenerService) · 워치 앱 `wear/` = Kotlin + Jetpack Compose for Wear OS 1.6.1 |
 | CI/CD | GitHub Actions — `build-apk.yml` (Flutter 3.50.4, Java 17) |
 
 ## 프로젝트 구조
@@ -118,7 +124,17 @@ run3d/
 │  └─ app/src/main/kotlin/com/run3d/run3d/
 │     ├─ MainActivity.kt             # MethodChannel · 권한 요청 · 경로 동의 ActivityResult
 │     ├─ TtsSpeaker.kt               # 화면 꺼짐 대응 네이티브 TTS (미디어 채널 · 포커스 덕킹 · 엔진 폴백 · 상태 진단)
-│     └─ HealthConnectRepository.kt  # 헬스 커넥트 세션 · 경로 · 심박 · 속도 · 거리 읽기
+│     ├─ HealthConnectRepository.kt  # 헬스 커넥트 세션 · 경로 · 심박 · 속도 · 거리 읽기
+│     ├─ WearSyncBridge.kt           # (v1.9.0) MethodChannel com.run3d.run3d/wear — 워치 노드 조회 · 러닝 상태 전송 · 핑
+│     └─ SparkRunWearListenerService.kt # (v1.9.0) 워치의 /sparkrun/cmd · /sparkrun/hr 수신 → Flutter
+├─ wear/                             # (v1.9.0) 갤럭시 워치(Wear OS) 컴패니언 앱 — 독립 Gradle 프로젝트 (Kotlin + Compose for Wear OS)
+│  ├─ settings.gradle.kts · build.gradle.kts · gradle.properties
+│  └─ app/src/main/java/com/run3d/run3d/wear/
+│     ├─ MainActivity.kt             # Data Layer 리스너 등록 · BODY_SENSORS 권한
+│     ├─ WearApp.kt                  # 원형 AMOLED 다크 UI (대기 · 러닝 중 · 완료)
+│     ├─ RunController.kt            # 워치 러닝 상태 · 자체 경과 타이머 · 폰 상태 반영
+│     ├─ WearMessenger.kt            # MessageClient/DataClient (/sparkrun/state · cmd · hr)
+│     └─ HeartRateMonitor.kt         # TYPE_HEART_RATE 센서
 ├─ assets/
 │  ├─ map.html                       # MapLibre GL JS 3D 지도 + JS 브리지(setRoute/updateProgress/startLiveTrack/appendLivePoint)
 │  └─ sample_run.gpx                 # 포항 형산강 수변 5 km 샘플 (고도·심박·케이던스)
@@ -139,7 +155,11 @@ run3d/
 │  ├─ services/gps_status.dart              # GPS 수신 상태 문구 · 정확도 등급
 │  ├─ services/weather_service.dart         # Open-Meteo 날씨 조회 · 러닝 주의사항 멘트
 │  ├─ services/tts_service.dart             # 네이티브 TTS MethodChannel 래퍼 (상태 배지 · 결과 파싱)
+│  ├─ services/goal_share_service.dart      # (v1.9.0) 함께 달리기 — 방 코드 · 통계 계산 · Firebase RTDB REST · 컨트롤러
+│  ├─ services/wear_watch_service.dart      # (v1.9.0) 갤럭시 워치 MethodChannel 래퍼 (명령 스트림 · 심박 스트림)
+│  ├─ screens/goal_share_screen.dart        # (v1.9.0) 함께 달리기 (목표 공유) 화면
 │  └─ widgets/
+│     ├─ wear_watch_sheet.dart       # (v1.9.0) 갤럭시 워치 연동 시트
 │     ├─ live_start_screen.dart      # 나이키 런 스타일 시작 화면 (목표 스테퍼 · GPS · TTS 배지 · START)
 │     ├─ countdown_overlay.dart      # 3 → 2 → 1 전체 화면 카운트다운 오버레이
 │     ├─ goal_progress_card.dart     # 목표 대비 현황 · 1km 구간 칩 · 음성 토글 카드
@@ -171,6 +191,43 @@ flutter test             # 단위 테스트
 flutter run              # 안드로이드 기기/에뮬레이터
 flutter build apk --release
 # 결과: build/app/outputs/flutter-apk/app-release.apk
+```
+
+### 갤럭시 워치 앱 빌드 (v1.9.0)
+
+`wear/` 는 폰 앱과 분리된 독립 Gradle 프로젝트입니다 (폰 앱 빌드에 영향 없음).
+
+```bash
+cd wear
+./gradlew :app:assembleRelease     # 결과: wear/app/build/outputs/apk/release/app-release.apk
+./gradlew :app:assembleDebug       # 결과: wear/app/build/outputs/apk/debug/app-debug.apk
+```
+
+- `ANDROID_HOME` · Java 17 이 필요합니다. 로컬 사본: `downloads/sparkrun-wear-v1.9.0-release.apk` (약 20.6MB, debug 서명).
+- 설치: 워치에서 **개발자 옵션 · ADB 디버깅(Wi-Fi)** 을 켜고 `adb install -r app-release.apk` (또는 Wear OS 에서 APK 설치).
+- GitHub Actions 에 워치 빌드 job 을 추가하려면 `build-apk.yml` 에 아래 job 을 붙이면 됩니다(`workflows` 권한은 저장소 소유자가 GitHub 웹에서 커밋):
+
+```yaml
+  build-wear:
+    name: Build Wear APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build wear APK
+        working-directory: wear
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease
+      - name: Upload wear APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sparkrun-wear-apk
+          path: wear/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
 ```
 
 ## 문제 해결

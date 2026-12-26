@@ -1,0 +1,12 @@
+# Gradle / Android 빌드 산출물 (폰 앱 android/ 와 동일한 규칙)
+.gradle/
+.kotlin/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+
+# JVM 크래시 로그
+hs_err_pid*.log
+replay_pid*.log

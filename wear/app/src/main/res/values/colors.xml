@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SparkRun 적응형 아이콘 배경 (v1.8.0 · Speed Flame 아이콘 배경과 동일) -->
+    <color name="ic_launcher_background">#0B0F17</color>
+</resources>

@@ -16,9 +16,11 @@ import 'models/run_data.dart';
 import 'models/run_record.dart';
 import 'screens/activity_screen.dart';
 import 'screens/challenge_screen.dart';
+import 'screens/goal_share_screen.dart';
 import 'screens/share_card_screen.dart';
 import 'services/challenge_repository.dart';
 import 'services/challenge_service.dart';
+import 'services/goal_share_service.dart';
 import 'services/gps_status.dart';
 import 'services/gpx_parser.dart';
 import 'services/health_connect_service.dart';
@@ -31,6 +33,7 @@ import 'services/run_history_repository.dart';
 import 'services/run_progress.dart';
 import 'services/start_countdown.dart';
 import 'services/tts_service.dart';
+import 'services/wear_watch_service.dart';
 import 'services/weather_service.dart';
 import 'widgets/app_menu_drawer.dart';
 import 'widgets/countdown_overlay.dart';
@@ -44,7 +47,7 @@ import 'widgets/live_run_header.dart';
 import 'widgets/live_start_screen.dart';
 import 'widgets/map_3d_view.dart';
 import 'widgets/stamp_earned_dialog.dart';
-import 'widgets/voice_status_sheet.dart';
+import 'widgets/wear_watch_sheet.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -151,6 +154,20 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
   /// 지금 재생 중인 기록이 '내 활동'의 저장 기록이면 그 id. (아니면 null)
   String? _currentRecordId;
 
+  // ── v1.9.0: 함께 달리기 (목표 공유) · 갤럭시 워치 연동 ──
+  late final GoalShareController _goalShare = GoalShareController(
+    backend: FirebaseGoalShareBackend(),
+    store: GoalShareLocalStore(),
+    recordsProvider: () async {
+      if (!_history.isLoaded) await _history.load();
+      return _history.records;
+    },
+  );
+  final WearWatchService _wear = WearWatchService();
+  StreamSubscription<WearCommand>? _wearCommandSub;
+  StreamSubscription<int>? _wearHeartRateSub;
+  int? _wearHeartRate;
+
   @override
   void initState() {
     super.initState();
@@ -167,6 +184,11 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     unawaited(_checkPendingRationale());
     unawaited(_history.load());
     unawaited(_challengeRepo.load());
+    // v1.9.0: 갤럭시 워치(Wear OS) 명령·심박수 수신 + 로컬 목표 공유 프로필 읽기.
+    _wear.attach();
+    _wearCommandSub = _wear.commands.listen(_onWearCommand);
+    _wearHeartRateSub = _wear.heartRates.listen(_onWearHeartRate);
+    unawaited(_goalShare.loadLocal());
   }
 
   @override
@@ -179,6 +201,10 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _probeSubscription?.cancel();
     unawaited(_tts.stop());
     _healthConnect.setMethodCallHandler(null);
+    unawaited(_wearCommandSub?.cancel());
+    unawaited(_wearHeartRateSub?.cancel());
+    _wear.dispose();
+    _goalShare.dispose();
     super.dispose();
   }
 
@@ -353,6 +379,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       unawaited(_speak(step.speech, flush: true));
     }
     _scheduleCountdownStep();
+    _pushWearState();
   }
 
   void _scheduleCountdownStep() {
@@ -395,6 +422,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _firstFixCompleter = Completer<Position>();
     _subscribeGps();
     _startLiveTicker();
+    _pushWearState();
     if (!mounted) return;
     setState(() => _countdown = null);
     final startGoal = _goalEnabled ? _goal : null;
@@ -476,8 +504,18 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
-  /// `≡` 메뉴의 🔊 음성 안내 상태 시트를 연다.
-  Future<void> _openVoiceStatus() async {
+  /// `≡` 메뉴의 🤝 함께 달리기 (목표 공유) 화면을 연다 (v1.9.0).
+  Future<void> _openGoalShareScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => GoalShareScreen(controller: _goalShare),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /// `≡` 메뉴의 ⌚ 갤럭시 워치 연동 시트를 연다 (v1.9.0).
+  Future<void> _openWearWatchSheet() async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.card,
@@ -485,15 +523,61 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (_) => VoiceStatusSheet(
-        initialStatus: _ttsStatus,
-        onRefresh: () async {
-          final status = await _tts.ensureReady();
-          if (mounted) setState(() => _ttsStatus = status);
-          return status;
-        },
-      ),
+      builder: (_) => WearWatchSheet(wear: _wear),
     );
+  }
+
+  /// 워치 명령(start/pause/resume/stop)을 폰 러닝에 반영한다.
+  void _onWearCommand(WearCommand command) {
+    if (!mounted) return;
+    switch (command) {
+      case WearCommand.start:
+        if (_flow.isSetup) {
+          unawaited(_onStartPressed());
+          return;
+        }
+        if (_flow.isPaused) unawaited(_resumeLive());
+        break;
+      case WearCommand.pause:
+        if (_flow.isRunning) unawaited(_pauseLive());
+        break;
+      case WearCommand.resume:
+        if (_flow.isPaused) unawaited(_resumeLive());
+        break;
+      case WearCommand.stop:
+        if (_flow.isRunning || _flow.isPaused) unawaited(_finishLive());
+        break;
+    }
+    _pushWearState();
+  }
+
+  /// 워치가 보낸 심박수를 러닝 HUD 에 표시한다.
+  void _onWearHeartRate(int bpm) {
+    if (!mounted) return;
+    setState(() => _wearHeartRate = bpm);
+  }
+
+  /// 지금 러닝 상태를 워치로 보낸다 (v1.9.0).
+  void _pushWearState() {
+    final tracker = _liveTracker;
+    final elapsed = tracker != null && tracker.isStarted
+        ? tracker.elapsedAt(DateTime.now())
+        : 0.0;
+    final status = _flow.isRunning
+        ? 'running'
+        : _flow.isPaused
+            ? 'paused'
+            : _flow.isCountdown
+                ? 'countdown'
+                : 'idle';
+    final state = WearRunState(
+      status: status,
+      distanceMeters: tracker?.totalDistance ?? 0.0,
+      elapsedSeconds: elapsed,
+      paceSecondsPerKm: tracker?.currentPace,
+      heartRate: _wearHeartRate ?? tracker?.lastPoint?.hr,
+    );
+    unawaited(_wear.sendRunState(state));
   }
 
   /// 지금까지의 기록으로 새로 달성한 챌린지 스탬프를 스탬프함에 저장하고 돌려준다.
@@ -1208,9 +1292,11 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         // 다시 움직였을 때 자동으로 재개한다.
         if (_flow.pause()) {
           unawaited(_speak(RunCoach.pauseSpeech, flush: true));
+          _pushWearState();
         }
       }
       setState(() {});
+      _pushWearState();
     });
   }
 
@@ -1224,6 +1310,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _liveTimer?.cancel();
     _liveTimer = null;
     unawaited(_speak(RunCoach.pauseSpeech, flush: true));
+    _pushWearState();
     if (!mounted) return;
     setState(() {});
   }
@@ -1235,6 +1322,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     tracker.resume(DateTime.now());
     _subscribeGps();
     _startLiveTicker();
+    _pushWearState();
     if (!mounted) return;
     setState(() {});
     unawaited(_speak(RunCoach.resumeSpeech));
@@ -1292,6 +1380,9 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
         _liveTracker = null;
         _currentRecordId = savedRecord?.id;
       });
+      // v1.9.0: 워치를 대기 상태로 돌리고, '함께 달리기' 방이 있으면 완주 기록을 바로 동기화한다.
+      _pushWearState();
+      unawaited(_goalShare.syncAfterRun());
 
       // 즉시 방금 기록으로 리플레이 모드 전환 + 재생 시작.
       _setData(runData);
@@ -1499,9 +1590,11 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
     _mapKey.currentState?.endLiveTrack();
     if (!mounted) return;
     _flow.exitLive();
+    _pushWearState();
     setState(() {
       _liveTracker = null;
       _countdown = null;
+      _wearHeartRate = null;
     });
     unawaited(_enterSetup());
   }
@@ -1531,14 +1624,14 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       key: _scaffoldKey,
       backgroundColor: AppColors.background,
       drawer: AppMenuDrawer(
-        ttsStatus: _ttsStatus,
         onHome: () {},
         onActivity: _openActivityScreen,
         onChallenges: _openChallengeScreen,
+        onGoalShare: _openGoalShareScreen,
         onPickGpx: _pickGpxFile,
         onHealthConnect: _openHealthConnect,
         onLoadSample: _loadSample,
-        onVoiceStatus: _openVoiceStatus,
+        onWearWatch: _openWearWatchSheet,
       ),
       body: SafeArea(
         child: LiveStartScreen(
@@ -1752,7 +1845,7 @@ class _RunScreenState extends State<RunScreen> with WidgetsBindingObserver {
       elapsed: RunData.formatDuration(elapsed),
       elevation: hasPoint ? tracker.lastPoint!.ele.round().toString() : '--',
       cadence: '--',
-      heartRate: '--',
+      heartRate: _wearHeartRate == null ? '--' : '$_wearHeartRate',
       distanceLabel: '실시간 거리',
       paceLabel: '최근 15초 페이스',
       elapsedLabel: '경과 시간',

@@ -200,6 +200,9 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        // v1.9.0: 갤럭시 워치(Wear OS) 컴패니언 연동 — MethodChannel `com.run3d.run3d/wear`.
+        WearSyncBridge.attach(flutterEngine, applicationContext)
     }
 
     private fun requestPermissions(result: MethodChannel.Result) {

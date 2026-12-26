@@ -25,7 +25,7 @@ const _status = TtsStatus(
 
 void main() {
   group('≡ 햄버거 메뉴 (AppMenuDrawer)', () {
-    testWidgets('7개 메뉴 항목과 음성 안내 정보(엔진 · 보이스)를 보여 주고 탭하면 콜백이 불린다',
+    testWidgets('8개 메뉴 항목을 보여 주고, 음성 안내 상태 타일은 숨기며, 탭하면 콜백이 불린다 (v1.9.0)',
         (tester) async {
       _usePhoneSize(tester);
       final taps = <String>[];
@@ -35,14 +35,14 @@ void main() {
           theme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
           home: Scaffold(
             drawer: AppMenuDrawer(
-              ttsStatus: _status,
               onHome: () => taps.add('home'),
               onActivity: () => taps.add('activity'),
               onChallenges: () => taps.add('challenges'),
+              onGoalShare: () => taps.add('goal-share'),
               onPickGpx: () => taps.add('gpx'),
               onHealthConnect: () => taps.add('health'),
               onLoadSample: () => taps.add('sample'),
-              onVoiceStatus: () => taps.add('voice'),
+              onWearWatch: () => taps.add('wear'),
             ),
             body: Builder(
               builder: (context) => Center(
@@ -60,50 +60,49 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('open-drawer')));
       await tester.pumpAndSettle();
 
-      // 7개 항목.
+      // 8개 항목.
       expect(find.byKey(const ValueKey('drawer-home')), findsOneWidget);
       expect(find.byKey(const ValueKey('drawer-activity')), findsOneWidget);
       expect(find.byKey(const ValueKey('drawer-challenges')), findsOneWidget);
+      expect(find.byKey(const ValueKey('drawer-goal-share')), findsOneWidget);
       expect(find.byKey(const ValueKey('drawer-gpx')), findsOneWidget);
       expect(find.byKey(const ValueKey('drawer-health')), findsOneWidget);
       expect(find.byKey(const ValueKey('drawer-sample')), findsOneWidget);
-      expect(find.byKey(const ValueKey('drawer-voice')), findsOneWidget);
+      expect(find.byKey(const ValueKey('drawer-wear')), findsOneWidget);
 
       expect(find.text('러닝 시작'), findsOneWidget);
       expect(find.text('활동'), findsOneWidget);
       expect(find.text('챌린지'), findsOneWidget);
+      expect(find.text('함께 달리기'), findsOneWidget);
+      expect(find.text('목표 공유 · 방 코드로 친구와 실시간'), findsOneWidget);
       expect(find.text('GPX 불러오기'), findsOneWidget);
       expect(find.text('헬스 커넥트'), findsOneWidget);
       expect(find.text('샘플 보기'), findsOneWidget);
-      expect(find.text('음성 안내 상태'), findsOneWidget);
+      expect(find.text('갤럭시 워치 연동'), findsOneWidget);
 
-      // 음성 안내 상태 줄: 보이스 이름 · TTS 배지.
-      expect(
-        find.textContaining('보이스 ko-kr-x-ism-local'),
-        findsOneWidget,
-      );
-      expect(
-        find.textContaining('TTS 준비됨 · Samsung TTS · 한국어'),
-        findsOneWidget,
-      );
+      // v1.9.0: 음성 안내 상태 타일은 숨김.
+      expect(find.byKey(const ValueKey('drawer-voice')), findsNothing);
+      expect(find.text('음성 안내 상태'), findsNothing);
+
+      // 버전 표기 기본값.
+      expect(find.text('v1.9.0'), findsOneWidget);
 
       // 항목을 누르면 콜백이 불리고 메뉴가 닫힌다.
-      await tester.tap(find.byKey(const ValueKey('drawer-activity')));
+      await tester.tap(find.byKey(const ValueKey('drawer-goal-share')));
       await tester.pumpAndSettle();
-      expect(taps, ['activity']);
+      expect(taps, ['goal-share']);
 
-      // 다시 열어 다른 항목도 확인.
       await tester.tap(find.byKey(const ValueKey('open-drawer')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('drawer-voice')));
+      await tester.tap(find.byKey(const ValueKey('drawer-wear')));
       await tester.pumpAndSettle();
-      expect(taps, ['activity', 'voice']);
+      expect(taps, ['goal-share', 'wear']);
 
       await tester.tap(find.byKey(const ValueKey('open-drawer')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('drawer-challenges')));
       await tester.pumpAndSettle();
-      expect(taps, ['activity', 'voice', 'challenges']);
+      expect(taps, ['goal-share', 'wear', 'challenges']);
     });
   });
 

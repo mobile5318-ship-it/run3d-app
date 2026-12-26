@@ -1,55 +1,40 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app_colors.dart';
-import '../services/tts_service.dart';
 
-/// 좌측 상단 `≡` 버튼으로 여는 햄버거 메뉴 (v1.6.0).
+/// 좌측 상단 `≡` 버튼으로 여는 햄버거 메뉴 (v1.6.0 · v1.9.0 개편).
 ///
-/// 홈(러닝 시작) · 활동 · 챌린지 · GPX 불러오기 · 헬스 커넥트 · 샘플 보기 ·
-/// 음성 안내 상태를 담는다.
+/// 홈(러닝 시작) · 활동 · 챌린지 · 함께 달리기(목표 공유) · GPX 불러오기 ·
+/// 헬스 커넥트 · 샘플 보기 · 갤럭시 워치 연동을 담는다.
+/// v1.9.0: `음성 안내 상태` 타일은 숨겼다. (TTS 음성 코치는 그대로 동작한다)
 class AppMenuDrawer extends StatelessWidget {
-  final TtsStatus ttsStatus;
   final VoidCallback onHome;
   final VoidCallback onActivity;
   final VoidCallback onChallenges;
+  final VoidCallback onGoalShare;
   final VoidCallback onPickGpx;
   final VoidCallback onHealthConnect;
   final VoidCallback onLoadSample;
-  final VoidCallback onVoiceStatus;
+  final VoidCallback onWearWatch;
 
   /// 메뉴 상단에 표시하는 버전 문구.
   final String versionLabel;
 
   const AppMenuDrawer({
     super.key,
-    required this.ttsStatus,
     required this.onHome,
     required this.onActivity,
     required this.onChallenges,
+    required this.onGoalShare,
     required this.onPickGpx,
     required this.onHealthConnect,
     required this.onLoadSample,
-    required this.onVoiceStatus,
-    this.versionLabel = 'v1.8.0',
+    required this.onWearWatch,
+    this.versionLabel = 'v1.9.0',
   });
 
   @override
   Widget build(BuildContext context) {
-    final voiceText = ttsStatus.voice?.trim();
-    final voiceSummary = (voiceText != null && voiceText.isNotEmpty)
-        ? '보이스 $voiceText · ${ttsStatus.badgeText}'
-        : ttsStatus.badgeText;
-    final ready = ttsStatus.ready;
-    final failed = !ready &&
-        ttsStatus.state != null &&
-        ttsStatus.state != 'NONE' &&
-        ttsStatus.state != 'INITIALIZING';
-    final dotColor = failed
-        ? AppColors.heart
-        : ready
-            ? AppColors.teal
-            : AppColors.textSecondary;
-
     return Drawer(
       key: const ValueKey('app-menu-drawer'),
       backgroundColor: AppColors.card,
@@ -133,6 +118,20 @@ class AppMenuDrawer extends StatelessWidget {
               subtitle: '챌린지 진행률 · 스탬프함',
               onTap: onChallenges,
             ),
+            _DrawerTile(
+              key: const ValueKey('drawer-goal-share'),
+              icon: Icons.groups_rounded,
+              title: '함께 달리기',
+              subtitle: '목표 공유 · 방 코드로 친구와 실시간',
+              onTap: onGoalShare,
+            ),
+            _DrawerTile(
+              key: const ValueKey('drawer-wear'),
+              icon: Icons.watch_rounded,
+              title: '갤럭시 워치 연동',
+              subtitle: '워치 연결 · 실시간 동기화',
+              onTap: onWearWatch,
+            ),
             _sectionLabel('기록 가져오기'),
             _DrawerTile(
               key: const ValueKey('drawer-gpx'),
@@ -154,16 +153,6 @@ class AppMenuDrawer extends StatelessWidget {
               title: '샘플 보기',
               subtitle: '3D 지도 예시 러닝',
               onTap: onLoadSample,
-            ),
-            _sectionLabel('음성 안내'),
-            _DrawerTile(
-              key: const ValueKey('drawer-voice'),
-              icon: Icons.record_voice_over_rounded,
-              title: '음성 안내 상태',
-              subtitle: voiceSummary,
-              subtitleMaxLines: 3,
-              trailingDot: dotColor,
-              onTap: onVoiceStatus,
             ),
             const SizedBox(height: 12),
           ],
@@ -193,8 +182,6 @@ class _DrawerTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final Color? trailingDot;
-  final int subtitleMaxLines;
 
   const _DrawerTile({
     super.key,
@@ -202,8 +189,6 @@ class _DrawerTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.trailingDot,
-    this.subtitleMaxLines = 1,
   });
 
   @override
@@ -230,7 +215,7 @@ class _DrawerTile extends StatelessWidget {
       ),
       subtitle: Text(
         subtitle,
-        maxLines: subtitleMaxLines,
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
           color: AppColors.textSecondary,
@@ -239,17 +224,8 @@ class _DrawerTile extends StatelessWidget {
           height: 1.3,
         ),
       ),
-      trailing: trailingDot == null
-          ? const Icon(Icons.chevron_right_rounded,
-              size: 18, color: AppColors.textMuted)
-          : Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: trailingDot,
-                shape: BoxShape.circle,
-              ),
-            ),
+      trailing: const Icon(Icons.chevron_right_rounded,
+          size: 18, color: AppColors.textMuted),
       onTap: () {
         Navigator.of(context).pop();
         onTap();

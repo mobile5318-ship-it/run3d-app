@@ -1,5 +1,35 @@
 # SparkRun 업데이트 백로그 (실기기 피드백)
 
+## v1.9.0+10 (2026-12-26) — 함께 달리기(목표 공유) · 갤럭시 워치(Wear OS) 연동 · 메뉴 정리
+
+### 1. `≡` 메뉴 `음성 안내 상태` 타일 숨김
+- `AppMenuDrawer`(`lib/widgets/app_menu_drawer.dart`)에서 `음성 안내 상태` 타일을 숨겼다. TTS 음성 코치(1km 구간 안내 · 일시정지/재개 · 시작/완주 멘트)는 그대로 동작한다.
+- 메뉴 구성: 러닝 시작 · 활동 · 챌린지 · **함께 달리기(목표 공유)** · **갤럭시 워치 연동** · GPX 불러오기 · 헬스 커넥트 · 샘플 보기 (버전 표기 `v1.9.0`).
+
+### 2. 로그인 없는 실시간 목표 공유 — `함께 달리기`
+- **백엔드**: Firebase Realtime Database `seungyong-studio-default-rtdb.firebaseio.com` 의 공개 경로 `/sparkrun_rooms/{roomCode}` (보안 규칙에 `sparkrun_rooms/$room` 읽기·쓰기만 추가, 스튜디오 방 경로·루트 잠금은 그대로). REST API 사용: 방 생성 `PUT /sparkrun_rooms/{code}.json`, 내 현황 `PATCH /sparkrun_rooms/{code}/members/{memberId}.json`, 방 조회 `GET`, 응원 `PUT .../cheerCount.json` (ETag `If-Match` 조건부), 나가기 `DELETE`.
+- `lib/services/goal_share_service.dart` · `lib/screens/goal_share_screen.dart`:
+  - 로그인 없이 기기에서 만든 익명 `memberId`(32자 hex) + 닉네임(기본 `러너-XXXX`, 본명 없음)을 `goal_share/profile.json` 에 저장.
+  - **새 방 만들기**(`RUN-XXXX`, 헷갈리는 I·O·0·1 제외 32^4 조합) / **방 코드로 참여**(대소문자 · `RUN-` 접두사 생략 허용).
+  - 주간 · 월간 목표(km) 설정. 내 `RunRecord` 활동 기록에서 이번 주(월요일 시작) · 이번 달 누적 거리 · 달성률(%) · 횟수 · 최근 완주 시각을 계산해 방에 자동 동기화(화면 진입 · 10초 자동 새로고침 · 새로고침 버튼 · **완주·저장 직후**).
+  - 같은 방 친구의 주간/월간 달성률 프로그레스 바 · 누적 km · 횟수 · 최근 완주 · **👏 응원하기** 카운터(+1, 내 현황 PATCH 가 응원 수를 덮어쓰지 않음) · 초대 코드 복사 / 초대 문구 공유(시스템 공유 시트).
+  - 목표 수정 · 방 나가기(서버에서 내 항목 삭제, 기기의 `memberId` 는 유지).
+
+### 3. 삼성 갤럭시 워치(Wear OS) 컴패니언 앱 + 폰 연동
+- **폰 앱**:
+  - `android/app/build.gradle.kts` 에 `com.google.android.gms:play-services-wearable:20.0.1` 추가.
+  - `WearSyncBridge.kt`(`MethodChannel com.run3d.run3d/wear`: `getConnectedWatch` · `sendRunState` · `requestPing`) — 러닝 상태(상태 · 거리 · 경과 시간 · 최근 15초 페이스 · 심박수)를 `DataClient` + `MessageClient` `/sparkrun/state` 로 전송.
+  - `SparkRunWearListenerService.kt`(`WearableListenerService`, `AndroidManifest.xml` 에 `BIND_LISTENER` · `MESSAGE_RECEIVED` · `DATA_CHANGED` / `pathPrefix="/sparkrun"` 등록) — 워치의 `/sparkrun/cmd`(start · pause · resume · stop) 와 `/sparkrun/hr`(심박수)를 받아 Flutter 로 전달.
+  - `lib/services/wear_watch_service.dart` + `lib/widgets/wear_watch_sheet.dart`(`≡` > `갤럭시 워치 연동`): 연결된 워치 확인, 마지막 폰→워치 전송 · 워치 명령 · 워치 심박수 표시, 헬스 커넥트 자동 동기화 안내.
+  - 라이브 러닝 연동: 시작/카운트다운 · 0.5초 티커마다 상태 브로드캐스트, 일시정지 · 재개 · 완주 · 나가기에서 동기화, 워치 명령으로 시작 · 일시정지 · 재개 · 완주 실행, 워치 심박수를 러닝 HUD 심박 칸에 표시.
+- **워치 앱 (`wear/`, 독립 Gradle 프로젝트 → 폰 빌드와 분리)**:
+  - Kotlin + Jetpack Compose for Wear OS(`androidx.wear.compose:compose-material:1.6.1` · `play-services-wearable:20.0.1`), `applicationId = com.run3d.run3d` · `minSdk 30`.
+  - 원형 AMOLED 다크 UI(`#0B0F17` · `#FF6B2C` 오렌지): 대기 화면(폰 연결 상태 + 원형 `START` 버튼) / 러닝 중 화면(시간 · 거리 · 페이스 · 심박수 + 일시정지·재개 · 종료 버튼) / 완료 요약 화면.
+  - `WearMessenger.kt`: MessageClient `/sparkrun/cmd` · `/sparkrun/hr` 전송, `/sparkrun/state` 수신(Message + DataItem). `HeartRateMonitor.kt`: `TYPE_HEART_RATE` 센서(BODY_SENSORS). `RunController.kt`: 자체 경과 타이머 + 폰 상태 반영.
+  - 로컬 빌드 성공: `wear/app/build/outputs/apk/release/app-release.apk` (약 20.6MB, debug 서명). 사본 `downloads/sparkrun-wear-v1.9.0-release.apk`.
+- **워치 빌드 방법**: `cd wear && ./gradlew :app:assembleRelease` (또는 `assembleDebug`). GitHub Actions 에 추가하려면 워크플로우에 job 을 하나 붙이면 된다(아래 안내 참조).
+
+---
 ## v1.8.0+9 (2026-12-26) — SparkRun 리브랜딩 · Speed Flame 아이콘
 
 - 앱 이름을 **Run3D → SparkRun** 으로 변경 (`AndroidManifest.xml` `android:label`, 앱 타이틀 · 메뉴 · 시작 화면 헤더 · 공유 카드 워터마크 · 공유 문구 · 알림 제목 · GPX creator 기본값).
